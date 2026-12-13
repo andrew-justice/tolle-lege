@@ -486,7 +486,7 @@
     const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     let eocd = -1;
     for (let i = u8.length - 22; i >= Math.max(0, u8.length - 70000); i--) { if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; } }
-    if (eocd < 0) throw new Error('This file isn’t a .docx Word document. If it’s an older .doc file, open it in Word or Pages and export it as .docx, then import that.');
+    if (eocd < 0) throw new Error('This file isn’t an EPUB or a .docx Word document. If it’s an older .doc file, open it in Word or Pages and export it as .docx, then import that.');
     const count = dv.getUint16(eocd + 10, true);
     let p = dv.getUint32(eocd + 16, true);
     const entries = {};
@@ -551,6 +551,42 @@
     return map;
   };
 
+  // EPUB stylesheets: what a class does to its text (superscript, bold, italic, indented, large, hidden)
+  TL.cssFlags = function (decl) {
+    const d = String(decl).toLowerCase(), f = {};
+    const fs = d.match(/font-size\s*:\s*([\d.]+)\s*(em|rem|%|px|pt)/);
+    if (fs) { const v = parseFloat(fs[1]); const em = fs[2] === '%' ? v / 100 : fs[2] === 'px' ? v / 16 : fs[2] === 'pt' ? v / 12 : v; if (em >= 1.8) f.big = true; else if (em <= 0.85) f.small = true; }
+    else if (/font-size\s*:\s*(xx?-large|larger)/.test(d)) f.big = true; else if (/font-size\s*:\s*(x?x-small|small|smaller)/.test(d)) f.small = true;
+    if (/vertical-align\s*:\s*super/.test(d) || (/vertical-align\s*:\s*(top|text-top)/.test(d) && f.small) || (/position\s*:\s*relative/.test(d) && /(^|[;\s])top\s*:\s*-/.test(d) && f.small)) f.sup = true;
+    if (/font-weight\s*:\s*(bold|bolder|[6-9]00)/.test(d)) f.bold = true;
+    if (/font-style\s*:\s*(italic|oblique)/.test(d)) f.italic = true;
+    if (/display\s*:\s*none/.test(d) || /visibility\s*:\s*hidden/.test(d)) f.hidden = true;
+    // left margin in em (margin and padding together); a negative text-indent is a hanging indent, as in poetry
+    const toEm = (v, u) => u === 'px' ? v / 16 : u === 'pt' ? v / 12 : u === '%' ? v / 25 : v;
+    let ml = null;
+    d.replace(/(?:margin|padding)-left\s*:\s*(-?[\d.]+)\s*(em|rem|px|pt|%)/g, (_, v, u) => { ml = (ml || 0) + toEm(parseFloat(v), u); return ''; });
+    const sh = d.match(/(?:^|[;\s])margin\s*:\s*([^;]+)/);
+    if (sh) { const parts = sh[1].trim().split(/\s+/); const left = parts.length === 4 ? parts[3] : parts.length >= 2 ? parts[1] : parts[0]; const m = /^(-?[\d.]+)(em|rem|px|pt|%)?$/.exec(left || ''); if (m) ml = (ml || 0) + toEm(parseFloat(m[1]), m[2] || 'px'); }
+    if (ml != null) f.ml = ml;
+    if (/text-indent\s*:\s*-\s*[\d.]+/.test(d)) f.hang = true;
+    if (/float\s*:\s*left/.test(d) && f.big) f.dropcap = true;
+    return f;
+  };
+  TL.cssClassFlags = function (css) {
+    const map = {};
+    String(css).replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{([\s\S]*?\})\s*\}/g, '$1').replace(/([^{}]+)\{([^}]*)\}/g, (_, sel, decl) => {
+      const f = TL.cssFlags(decl);
+      if (!Object.keys(f).length) return '';
+      sel.split(',').forEach(s => {
+        const last = s.trim().split(/[\s>+~]+/).pop() || '';
+        if (/:/.test(last)) return; // ::first-letter and the like
+        (last.match(/\.[\w-]+/g) || []).forEach(k => { k = k.slice(1); map[k] = Object.assign(map[k] || {}, f); });
+      });
+      return '';
+    });
+    return map;
+  };
+
   // Book-name recognition for headings in an imported Bible ("GENESIS", "The First Letter of Paul to the
   // Corinthians", "The Holy Gospel according to Saint John", "The Book of the Prophet Isaiah", …)
   const ORDN = { first: '1', second: '2', third: '3', fourth: '4', '1st': '1', '2nd': '2', '3rd': '3', '4th': '4', 1: '1', 2: '2', 3: '3', 4: '4', i: '1', ii: '2', iii: '3', iv: '4' };
@@ -591,27 +627,31 @@
   TL.parseImportedBible = function (bible, paras) {
     const data = {}, report = { books: {}, warnings: [] };
     let bk = null, ch = 0, nextV = 1, C = null, curV = 0;
-    let lastBookIdx = -1, skipping = false, pending = '', newPara = false, poetry = false;
+    let lastBookIdx = -1, skipping = false, pending = '', newPara = false, poetry = false; // lastBookIdx: last book that received verses
+    let carry = '', headPending = ''; // a title seen after a chapter's last verse, for the next chapter
     const isHeadingStyle = st => /heading|title|subtitle|toc/i.test(st || '');
     const isPoetryStyle = st => /poe|line|quote|psalm|stanza/i.test(st || '');
     const versesInBook = () => (bk && data[bk.id] ? Object.values(data[bk.id]).reduce((n, x) => n + Object.keys(x.t).length, 0) : 0);
     const chapterFull = () => !C || Object.keys(C.t).length >= Math.max(1, Math.floor(bk.vc[ch - 1] * 0.6));
     const setChapter = c => {
-      ch = c; nextV = 1; curV = 0; pending = '';
+      ch = c; nextV = 1; curV = 0; pending = ''; headPending = carry; carry = '';
       data[bk.id] = data[bk.id] || {};
       C = data[bk.id][ch] = data[bk.id][ch] || { t: {}, p: {}, h: {}, q: {} };
     };
-    const setBook = b => { bk = b; lastBookIdx = Math.max(lastBookIdx, b.index); ch = 0; C = null; curV = 0; nextV = 1; pending = ''; skipping = false; if (b.chapters === 1) setChapter(1); };
+    const setBook = b => { bk = b; ch = 0; C = null; curV = 0; nextV = 1; pending = ''; skipping = false; if (b.chapters === 1) setChapter(1); };
     // mode: 'raw' joins text exactly as it ran in the paragraph; 'sp' and 'br' join a new paragraph's text
     const add = (v, text, mode = 'raw') => {
       if (!text) return;
       const prev = C.t[v] || '';
       if (!prev) { C.t[v] = text.replace(/^\s+/, ''); return; }
-      C.t[v] = mode === 'raw' ? prev + text : prev.replace(/\s+$/, '') + (mode === 'br' ? '\n' : ' ') + text.replace(/^\s+/, '');
+      if (prev.length > 4000) { if (!C.long) { C.long = 1; report.warnings.push(`${bk.name} ${ch}:${v} ran long; the layout may not have been recognized`); } return; } // no verse is this long
+      C.t[v] = mode === 'raw' ? prev + text : (/\s$/.test(prev.slice(-1)) ? prev.trimEnd() : prev) + (mode === 'br' ? '\n' : ' ') + text.replace(/^\s+/, '');
     };
     const startVerse = n => {
+      if (bk.index > lastBookIdx) lastBookIdx = bk.index;
       if (!C.t[n]) { C.t[n] = ''; if (newPara) C.p[n] = 1; if (poetry) C.q[n] = 1; }
       if (pending) { if (n === 1 && bk.id === 'PSA') C.h[1] = pending.trim(); pending = ''; }
+      if (headPending) { if (n <= 2 && bk.id === 'PSA' && !C.h[1]) C.h[1] = headPending.trim(); headPending = ''; }
       curV = n; nextV = n + 1; newPara = false;
     };
     // first words of the next paragraph that holds text (skipping page numbers and running heads), for a
@@ -635,7 +675,12 @@
       const allItalic = p.runs.length > 0 && p.runs.every(r => r.italic || !r.t.trim());
       const capsOnly = /[A-Z]/.test(text) && !/[a-z]/.test(text);
       const headingish = isHeadingStyle(p.style) || allBold || capsOnly || (p.size && p.size >= 30);
-      // 1) book heading
+      // 1) book heading ("Genesis", "THE GOSPEL ACCORDING TO MATTHEW"), or one that also names the chapter ("Genesis 1")
+      const bcm = (isHeadingStyle(p.style) || headingish) && text.length < 60 ? text.match(/^(.+?)\s+(\d{1,3})$/) : null;
+      if (bcm) {
+        const b2 = TL.bookFromHeading(bible, bcm[1]);
+        if (b2 && b2 !== bk && +bcm[2] === 1 && (b2.index > lastBookIdx || !bk || versesInBook() === 0)) { setBook(b2); if (b2.chapters > 1) setChapter(1); continue; }
+      }
       const maybeBook = text.length < 90 ? TL.bookFromHeading(bible, text.replace(/^\d+\.\s*/, '')) : null;
       if (maybeBook && maybeBook !== bk) {
         const forward = maybeBook.index > lastBookIdx;
@@ -701,7 +746,9 @@
         if (f && (f.chap === 1 || f.num === 1)) setChapter(1); else continue;
       }
       // prose after the last verse of a book (an introduction to the next book) is not scripture
-      if (refRest == null && C && ch === bk.chapters && curV >= bk.vc[ch - 1] && text.length > 200 && !tokens.some(x => x.chap != null || (x.num != null && (x.sup || x.num === curV + 1 || x.num === curV + 2))) && /[.!?]["”’']*\s*$/.test(C.t[curV] || '')) continue;
+      if (refRest == null && C && ch === bk.chapters && curV >= bk.vc[ch - 1] && text.length > 200 && !tokens.some(x => x.chap != null || (x.num != null && (x.sup || x.num === curV + 1 || x.num === curV + 2))) && /[.!?]["”’']*\s*$/.test((C.t[curV] || '').slice(-16))) continue;
+      // a short italic line after a chapter's last verse is the title of the next chapter (a psalm's superscription)
+      if (refRest == null && C && curV > 0 && curV >= bk.vc[ch - 1] && allItalic && text.length < 240 && !tokens.some(x => x.num != null || x.chap != null)) { carry = text; continue; }
       if (refRest == null) newPara = true;
       poetry = p.indent > 0 || isPoetryStyle(p.style);
       let ti = 0;

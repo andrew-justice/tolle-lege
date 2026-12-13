@@ -11,7 +11,7 @@ A Catholic Bible reader with reading plans, made to live on your iPhone's home s
 - **Context for each day:** where the reading sits in the story, insights on key passages, places on maps, notes on the original languages, archaeology, and a timeline of biblical and world history.
 - **Habits:** streaks with grace days, a short daily quiz, wax-seal badges, levels, highlights, notes and saved verses.
 - **Themes:** Missal (white), Vellum (warm manuscript), Cloister (cool stone), Compline (blue-black) and Vigil (true black), with optional switching between a day and a night theme as your phone changes, and an accent color that follows the liturgical season or stays fixed.
-- **Your Ignatius Bible.** The built-in text is the World English Bible, Catholic Edition (public domain). If you own the Ignatius Bible (RSV-2CE) as a Word document, import it under Settings; it is read and stored on your phone only, and you can switch between the two texts.
+- **Your Ignatius Bible.** The built-in text is the World English Bible, Catholic Edition (public domain). If you own the Ignatius Bible (RSV-2CE) as a DRM-free EPUB or a Word document, import it under Settings; it is read and stored on your phone only, and you can switch between the two texts.
 - **Goodreads.** The Goodreads API is closed, so the Journey tab gives you your progress as a percentage or page number to paste, and opens your book page.
 
 ## Your data

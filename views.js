@@ -495,9 +495,9 @@
       <section class="sec"><header><h2>Translation</h2></header>
         <p class="muted" style="margin-top:0">The built-in text is the <b>World English Bible, Catholic Edition</b> — translated from the Hebrew, Aramaic and Greek, and in the public domain.</p>
         ${ign ? `<div class="block" style="padding-top:0"><h3>Ignatius Bible (RSV-2CE) on this device</h3><p>${Object.keys(ign.books).length} books imported ${ign.at ? fmtDate(parseISO(ign.at), { month: 'long', day: 'numeric' }) : ''}. Switch with the WEB / RSV-2CE button in the reader.</p></div>` : ''}
-        <label class="btn small ${ign ? 'ghost' : ''}" style="cursor:pointer">${ign ? 'Re-import' : 'Import your Ignatius Bible (.docx)'}<input type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" id="ignfile" hidden></label>
+        <label class="btn small ${ign ? 'ghost' : ''}" style="cursor:pointer">${ign ? 'Re-import' : 'Import your Ignatius Bible (EPUB or Word)'}<input type="file" accept=".epub,.docx,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document" id="ignfile" hidden></label>
         ${ign ? '<button class="btn small quiet" data-a="ign-remove" style="margin-left:6px">Remove</button>' : ''}
-        <p class="faint small">Your Word file is read on this phone and stored only here. It is never uploaded.</p></section>
+        <p class="faint small">The file is read on this phone and its text is stored only here. It is never uploaded.</p></section>
       <section class="sec"><header><h2>Goodreads</h2></header>
         <label class="field"><span>Your book’s Goodreads page</span><input type="url" id="grurl" placeholder="https://www.goodreads.com/book/show/…" value="${esc(s.grUrl)}"></label>
         <label class="field"><span>Pages in your edition (optional, for page numbers)</span><input type="number" inputmode="numeric" id="grpages" placeholder="e.g. 1960" value="${s.grPages || ''}"></label></section>
@@ -607,25 +607,136 @@
 
   async function inflate(entry) {
     if (entry.method === 0) return new TextDecoder().decode(entry.data);
-    if (entry.method !== 8) throw new Error('unsupported compression in the .docx');
+    if (entry.method !== 8) throw new Error('This file uses a kind of compression the importer can’t read.');
     if (typeof DecompressionStream !== 'undefined') {
       try { const ds = new DecompressionStream('deflate-raw'); return await new Response(new Blob([entry.data]).stream().pipeThrough(ds)).text(); } catch (e) { /* fall back */ }
     }
     if (!window.fflate) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'lib/fflate.min.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
     return window.fflate.strFromU8(window.fflate.inflateSync(entry.data));
   }
-  A.parseDocx = async function (buf) {
-    const entries = TL.zipEntries(buf);
-    if (!entries['word/document.xml']) throw new Error('This file doesn’t look like a Word document.');
+  A.parseDocx = async function (entries) {
     const xml = await inflate(entries['word/document.xml']);
     const styles = entries['word/styles.xml'] ? await inflate(entries['word/styles.xml']) : '';
     const paras = TL.docxParagraphs(xml, TL.docxStyleNames(styles));
     return TL.parseImportedBible(A.bible, paras);
   };
+
+  /* EPUB: read the package's reading order and turn each XHTML page into the same paragraph list the
+     Word importer produces, so one set of Bible heuristics handles both. */
+  const SKIP_TAGS = new Set(['script', 'style', 'head', 'nav', 'aside', 'svg', 'math', 'img', 'video', 'audio', 'iframe', 'object', 'noscript', 'template', 'button', 'form', 'input', 'select', 'textarea', 'rt', 'rp']);
+  const BLOCK_TAGS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote', 'section', 'article', 'dd', 'dt', 'td', 'th', 'caption', 'header', 'footer', 'figure', 'figcaption', 'pre', 'address', 'center', 'main', 'body', 'table', 'tr', 'tbody', 'thead', 'tfoot', 'ul', 'ol', 'dl', 'hr']);
+  const NOTE_BLOCK = /(^|[\s_-])(fn|ftn|foot|footnotes?|endnotes?|notes?|rearnotes?|annotations?|crossrefs?|xrefs?|cross-?references?)([\s_\d-]|$)/i;
+  const VERSE_CLS = /(^|[\s_-])(v|vs|vn|vnum|vno|verse|versenum|verse-?num(ber)?|verseno|sup|super)([\s_\d-]|$)/i;
+  const CHAP_CLS = /(^|[\s_-])(chapter|chap|chapnum|chapter-?num(ber)?|cn|drop|dropcap|drop-?cap)([\s_\d-]|$)/i;
+  const POEM_CLS = /(^|[\s_-])(poe|poem|poetry|psalm|stanza|line\d*|lines|q\d?|ql\d?|li\d|indent\d*|ind\d*|verse-?line)([\s_\d-]|$)/i;
+  const HEAD_CLS = /(^|[\s_-])(title|heading|head|hdg|book-?title|book-?name|chapter-?(title|head(ing)?)|ch-?head)([\s_\d-]|$)/i;
+  function epubParagraphs(doc, cssMap) {
+    const out = [];
+    let cur = null;
+    const flush = () => { if (cur && cur.runs.length) { cur.text = cur.runs.map(r => r.t).join(''); if (cur.text.trim()) out.push(cur); } cur = null; };
+    const attr = (el, n) => (el.getAttribute && el.getAttribute(n)) || '';
+    const etype = el => ((el.getAttributeNS && el.getAttributeNS('http://www.idpf.org/2007/ops', 'type')) || attr(el, 'epub:type')) + ' ' + attr(el, 'role');
+    const flagsOf = el => {
+      const f = {};
+      attr(el, 'class').split(/\s+/).forEach(c => { if (c && cssMap[c]) Object.assign(f, cssMap[c]); });
+      const st = attr(el, 'style'); if (st) Object.assign(f, TL.cssFlags(st));
+      return f;
+    };
+    const walk = (node, ctx) => {
+      for (let ch = node.firstChild; ch; ch = ch.nextSibling) {
+        if (ch.nodeType === 3) {
+          const t = ch.nodeValue.replace(/\s+/g, ' ');
+          if (!t || (!cur && !t.trim())) continue;
+          if (!cur) cur = { style: ctx.blk.style, size: ctx.blk.size || null, indent: 0, margin: ctx.blk.margin || 0, hang: ctx.blk.hang, poetic: ctx.blk.poetic, dropCap: false, runs: [] };
+          cur.runs.push({ t, sup: ctx.sup, bold: ctx.bold, italic: ctx.italic, size: ctx.big ? 48 : null, rstyle: ctx.rstyle });
+          continue;
+        }
+        if (ch.nodeType !== 1) continue;
+        const tag = (ch.localName || ch.nodeName).toLowerCase();
+        if (SKIP_TAGS.has(tag) || /footnotes?|endnotes?|rearnotes?|doc-footnote|doc-endnote|\bnote\b|\bsidebar\b/i.test(etype(ch))) continue;
+        const f = flagsOf(ch);
+        if (f.hidden) continue;
+        const cls = attr(ch, 'class'), id = attr(ch, 'id');
+        if (tag === 'br') { if (cur) { flush(); ctx.blk = Object.assign({}, ctx.blk, { poetic: true }); } continue; }
+        if (BLOCK_TAGS.has(tag)) {
+          flush();
+          if (NOTE_BLOCK.test(cls) || /^(fn|ftn|note|endnote|footnote)/i.test(id)) continue; // a note, not Scripture
+          const h = /^h([1-6])$/.exec(tag);
+          const lineBreaks = !h && Array.prototype.some.call(ch.childNodes, n => n.nodeType === 1 && (n.localName || '').toLowerCase() === 'br');
+          const poetic = POEM_CLS.test(cls) || lineBreaks || ctx.blk.poetic;
+          const blk = {
+            style: h ? `Heading ${h[1]}` : HEAD_CLS.test(cls) ? 'Heading' : /^Heading/.test(ctx.blk.style) ? ctx.blk.style : poetic ? 'Poetry' : '',
+            poetic, size: f.big ? 40 : ctx.blk.size,
+            margin: (ctx.blk.margin || 0) + (f.ml || 0) + (tag === 'blockquote' ? 2 : 0), hang: !!(f.hang || ctx.blk.hang),
+          };
+          walk(ch, Object.assign({}, ctx, { blk, bold: ctx.bold || !!f.bold, italic: ctx.italic || !!f.italic }));
+          flush();
+          continue;
+        }
+        const isSup = tag === 'sup' || !!f.sup || VERSE_CLS.test(cls);
+        const isChap = !isSup && (CHAP_CLS.test(cls) || !!f.big || !!f.dropcap);
+        const href = attr(ch, 'href');
+        const noteRef = tag === 'a' && !!href && (/noteref/i.test(etype(ch)) || /(^|[^a-z])(fn|ftn|foot|note|endnote)/i.test(href + ' ' + cls + ' ' + id));
+        walk(ch, Object.assign({}, ctx, {
+          sup: ctx.sup || isSup, bold: ctx.bold || tag === 'b' || tag === 'strong' || !!f.bold, italic: ctx.italic || tag === 'i' || tag === 'em' || !!f.italic,
+          big: ctx.big || isChap, rstyle: noteRef ? 'footnote' : isChap ? 'chapter' : ctx.rstyle,
+        }));
+      }
+    };
+    walk(doc.body || doc.documentElement, { blk: { style: '', poetic: false, size: null, margin: 0, hang: false }, sup: false, bold: false, italic: false, big: false, rstyle: '' });
+    flush();
+    return out;
+  }
+  const parseXml = (s, type) => {
+    let d = new DOMParser().parseFromString(s, type);
+    if (d.getElementsByTagName('parsererror').length && type !== 'text/html') d = new DOMParser().parseFromString(s, 'text/html');
+    return d;
+  };
+  A.epubToParagraphs = async function (entries) {
+    const dec = s => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+    const get = async p => { const e = entries[p] || entries[dec(p)]; return e ? inflate(e) : null; };
+    const enc = await get('META-INF/encryption.xml');
+    if (entries['META-INF/rights.xml'] || (enc && /<(?:enc:)?CipherReference[^>]+URI="[^"]+\.x?html?"/i.test(enc)))
+      throw new Error('This EPUB is copy-protected (DRM), so only the app it came from can open it. A DRM-free EPUB or a Word document of the same Bible will import.');
+    const container = await get('META-INF/container.xml');
+    const opfPath = container && (container.match(/full-path="([^"]+)"/) || [])[1];
+    if (!opfPath) throw new Error('This EPUB is missing its table of contents file.');
+    const opf = parseXml(await get(opfPath), 'application/xml');
+    const base = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : '';
+    const resolve = href => { const parts = (base + href.split('#')[0]).split('/'); const out = []; parts.forEach(p => { if (p === '..') out.pop(); else if (p && p !== '.') out.push(p); }); return dec(out.join('/')); };
+    const items = {};
+    Array.from(opf.getElementsByTagName('*')).filter(e => e.localName === 'item').forEach(e => { items[e.getAttribute('id')] = { href: resolve(e.getAttribute('href') || ''), type: e.getAttribute('media-type') || '', props: e.getAttribute('properties') || '' }; });
+    const spine = Array.from(opf.getElementsByTagName('*')).filter(e => e.localName === 'itemref' && e.getAttribute('linear') !== 'no').map(e => items[e.getAttribute('idref')]).filter(it => it && /html/.test(it.type) && !/\bnav\b/.test(it.props));
+    if (!spine.length) throw new Error('This EPUB has no pages to read.');
+    let css = '';
+    for (const it of Object.values(items)) if (/css/.test(it.type)) css += (await get(it.href)) || '';
+    const cssMap = TL.cssClassFlags(css);
+    let paras = [];
+    for (const it of spine) {
+      const src = await get(it.href);
+      if (!src) continue;
+      paras = paras.concat(epubParagraphs(parseXml(src, 'application/xhtml+xml'), cssMap));
+    }
+    // Poetry lines sit further left-indented than the book's ordinary paragraphs. The ordinary margin is the one
+    // that carries the most text; a hanging indent counts only when it isn't the ordinary style too.
+    const wt = {}; let hangChars = 0, all = 0;
+    paras.forEach(p => { const k = Math.round(p.margin * 4) / 4; wt[k] = (wt[k] || 0) + p.text.length; all += p.text.length; if (p.hang) hangChars += p.text.length; });
+    const normal = paras.length ? +Object.entries(wt).sort((a, b) => b[1] - a[1])[0][0] : 0;
+    const hangIsPoetry = hangChars < all * 0.5;
+    paras.forEach(p => { p.indent = p.poetic || p.margin > normal + 0.3 || (hangIsPoetry && p.hang) ? 1 : 0; });
+    return paras;
+  };
+  A.parseEpub = async entries => TL.parseImportedBible(A.bible, await A.epubToParagraphs(entries));
+  A.parseBibleFile = async function (buf) {
+    const entries = TL.zipEntries(buf);
+    if (entries['word/document.xml']) return A.parseDocx(entries);
+    if (entries['META-INF/container.xml'] || entries.mimetype) return A.parseEpub(entries);
+    throw new Error('This file isn’t an EPUB or a .docx Word document.');
+  };
   A.importIgnatius = async function (file) {
     A.openSheet(`<h2>Reading your Bible…</h2><div class="spin"></div><p class="muted small" style="text-align:center">${esc(file.name)} — this stays on your phone.</p>`);
     try {
-      const res = await A.parseDocx(new Uint8Array(await file.arrayBuffer()));
+      const res = await A.parseBibleFile(new Uint8Array(await file.arrayBuffer()));
       A.pendingImport = res;
       const rows = A.bible.books.map(bk => {
         const r = res.report.books[bk.id];
@@ -637,7 +748,7 @@
         <p class="muted">Check the table, then save. Books that weren’t found keep using the World English Bible.</p>
         <div style="max-height:44vh;overflow:auto;margin:10px 0"><table class="table"><tr><th>Book</th><th>Chapters</th><th>Verses</th><th></th></tr>${rows}</table></div>
         <div style="display:flex;gap:8px"><button class="btn" data-a="ign-save" ${found ? '' : 'disabled'}>Save to this phone</button><button class="btn quiet" data-a="close-sheet">Cancel</button></div>
-        ${found < 60 ? '<p class="faint small">If most books are missing, the document’s headings may be formatted in an unusual way. A plain export with book titles as headings and numbered chapters and verses works best.</p>' : ''}`);
+        ${found < 60 ? '<p class="faint small">If most books are missing, the file’s headings may be laid out in an unusual way. An EPUB or Word file with book titles as headings and numbered chapters and verses works best.</p>' : ''}`);
     } catch (e) {
       console.error(e);
       A.openSheet(`<h2>Couldn’t read that file</h2><p class="muted">${esc(e.message)}</p>`);
