@@ -507,9 +507,11 @@
         <p class="faint small" id="offline">Checking offline library…</p></section>
       <section class="sec"><header><h2>About</h2></header>
         <p class="small muted" style="margin-top:0">Scripture: World English Bible, Catholic Edition (eBible.org, public domain). Catechism: paragraph numbers, headings and Scripture references only; links open the text at scborromeo.org (© Libreria Editrice Vaticana). Maps: Natural Earth. Introductions, insights, timeline and questions were written for this app.</p>
-        <button class="btn small quiet" data-a="reset" style="margin-top:6px">Erase all progress</button></section>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px"><button class="btn small ghost" data-a="check-update">Check for updates</button><button class="btn small quiet" data-a="reset">Erase all progress</button></div>
+        <p class="faint small" id="ver"></p></section>
     </div>`;
     A.mountThemePicker($('#theme-pick'));
+    if ('caches' in window) caches.keys().then(ks => { const k = ks.filter(x => x.startsWith('tl-')).sort().pop(); const el = $('#ver'); if (el && k) el.textContent = `Version ${k.slice(3)}`; }).catch(() => {});
     const wpm = $('#wpm'); wpm.addEventListener('input', () => { s.wpm = +wpm.value; $('#wpmv').textContent = s.wpm; A.save(); });
     $('#grurl').addEventListener('change', e => { s.grUrl = e.target.value.trim(); A.save(); A.toast('Saved.'); });
     $('#grpages').addEventListener('change', e => { s.grPages = Math.max(0, parseInt(e.target.value, 10) || 0); A.save(); A.toast('Saved.'); });
@@ -753,6 +755,17 @@
       console.error(e);
       A.openSheet(`<h2>Couldn’t read that file</h2><p class="muted">${esc(e.message)}</p>`);
     }
+  };
+  A.actions['check-update'] = async el => {
+    const label = el.textContent; el.disabled = true; el.textContent = 'Checking…';
+    try {
+      const reg = 'serviceWorker' in navigator && await navigator.serviceWorker.getRegistration();
+      if (!reg) { A.toast('Updates arrive automatically when you open the app online.'); return; }
+      await reg.update();
+      if (reg.installing || reg.waiting) A.toast('Downloading the update. The app will reload when it’s ready.');
+      else A.toast('You have the latest version.');
+    } catch (e) { A.toast('Couldn’t check for updates. Are you online?'); }
+    finally { el.disabled = false; el.textContent = label; }
   };
   A.actions['ign-save'] = async () => {
     const res = A.pendingImport; if (!res) return;
