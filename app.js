@@ -427,6 +427,7 @@
     let name = parts[0] || (A.S.plan ? 'today' : 'start');
     if (!A.views[name]) name = 'today';
     if (name === 'today' && !A.S.plan) name = 'start';
+    if (typeof A.views[name] !== 'function') return window.tlFail ? tlFail([name === 'today' ? 'app.js' : 'views.js']) : undefined; // a script didn't run
     const tabFor = { today: 'today', read: 'read', journey: 'journey', explore: 'explore', settings: 'today' };
     $$('#tabs a').forEach(a => a.setAttribute('aria-current', a.dataset.tab === tabFor[name] ? 'page' : 'false'));
     const chrome = name !== 'start';
@@ -435,7 +436,7 @@
     window.scrollTo(0, 0);
     const view = $('#view');
     view.innerHTML = '<div class="spin"></div>';
-    try { await A.views[name](view, parts.slice(1)); } catch (e) { console.error(e); view.innerHTML = `<div class="wrap empty"><p>Something went wrong: ${esc(e.message)}</p><a class="btn ghost small" href="#/today">Go to Today</a></div>`; }
+    try { await A.views[name](view, parts.slice(1)); } catch (e) { console.error(e); view.innerHTML = `<div class="wrap empty"><p>Something went wrong: ${esc(e.message)}</p><div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><a class="btn ghost small" href="#/today">Go to Today</a><button class="btn quiet small" data-a="repair">Repair and reload</button></div></div>`; }
   };
   A.closeSheetSilently = function () { const sh = $('#sheet'); if (sh && !sh.hidden) { sh.classList.remove('on'); $('#scrim').classList.remove('on'); sh.hidden = true; $('#scrim').hidden = true; } };
   A.go = h => { if (location.hash === h) A.route(); else location.hash = h; };
@@ -443,6 +444,7 @@
   /* ---------------- actions (event delegation) ---------------- */
   A.actions = {
     'close-sheet': () => A.closeSheet(),
+    repair: el => { if (!window.tlRepair) return location.reload(); el.disabled = true; el.textContent = 'Downloading…'; tlRepair(err => { el.disabled = false; el.textContent = 'Repair and reload'; A.toast(navigator.onLine === false ? 'You’re offline. Connect, then try again.' : `Repair didn’t finish (${err.message}).`); }); },
     back: () => (history.length > 1 ? history.back() : A.go('#/today')),
     'ccc-open': el => A.openCCC(+el.dataset.p),
     'open-link': el => { A.S.stats.ccc += el.dataset.ccc ? 1 : 0; A.save(); window.open(el.dataset.href, '_blank', 'noopener'); },
@@ -673,7 +675,7 @@
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     } catch (e) {
       console.error(e);
-      $('#view').innerHTML = `<div class="wrap empty"><p>Tolle Lege could not load its library (${esc(e.message)}). Check your connection and reload.</p></div>`;
+      $('#view').innerHTML = `<div class="wrap empty"><p>Tolle Lege couldn’t load its library (${esc(e.message)}). Check your connection, then repair.</p><button class="btn small" data-a="repair">Repair and reload</button></div>`;
     }
   };
 })();

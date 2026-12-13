@@ -28,13 +28,71 @@
 <div class="scrim" id="scrim" hidden></div>
 <section class="sheet" id="sheet" role="dialog" aria-modal="true" hidden></section>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>/* startup safety net: notes scripts that fail to load or run, and can download fresh copies of the
+   app's files without touching saved data (plan, notes, imported Bible) */
+window.TL_ERR = [];
+window.addEventListener('error', function (e) {
+  var t = e.target;
+  if (t && t.tagName === 'SCRIPT') TL_ERR.push((t.getAttribute('src') || 'a script') + ' didn’t load');
+  else if (e.message) TL_ERR.push(e.message + ' (' + String(e.filename || '').split('/').pop() + ':' + (e.lineno || 0) + ')');
+}, true);
+window.tlRepair = function (onError) {
+  var files = ['./', 'index.html', 'app.css', 'core.js', 'app.js', 'reader.js', 'views.js'];
+  Promise.all(files.map(function (u) {
+    return fetch(u, { cache: 'reload' }).then(function (r) {
+      if (!r.ok) throw new Error(u + ' (' + r.status + ')');
+      return r.clone().text().then(function (t) {
+        var whole = !!t;
+        try { if (/\.js$/.test(u)) new Function(t); else if (/(^\.\/|\.html)$/.test(u)) whole = /<\/html>\s*$/i.test(t); } catch (e) { whole = false; }
+        if (!whole) throw new Error(u + ' arrived incomplete');
+        return [u, r];
+      });
+    });
+  })).then(function (list) {
+    if (!window.caches) return;
+    return caches.keys().then(function (keys) {
+      return Promise.all(keys.filter(function (k) { return k.indexOf('tl-') === 0 && k.indexOf('tl-books') !== 0; }).map(function (k) {
+        return caches.open(k).then(function (c) { return Promise.all(list.map(function (x) { return c.put(x[0], x[1].clone()); })); });
+      }));
+    });
+  }).then(function () {
+    try { sessionStorage.setItem('tl-repair', String(Date.now())); } catch (e) {}
+    location.reload();
+  }).catch(function (e) { if (onError) onError(e); });
+};
+window.tlFail = function (missing) {
+  var tried = 0; try { tried = +sessionStorage.getItem('tl-repair') || 0; } catch (e) {}
+  var auto = Date.now() - tried > 120000;
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]; }); };
+  ['top', 'tabs'].forEach(function (id) { var el = document.getElementById(id); if (el) el.hidden = true; });
+  document.getElementById('view').innerHTML = '<div class="wrap empty"><p>Part of the app didn’t load (' + esc(missing.join(', ')) + ').</p>' +
+    '<p class="muted small" id="tl-rep-msg">Your plan, notes and imported Bible are safe. Repair downloads a fresh copy of the app.</p>' +
+    '<button class="btn small" id="tl-rep">Repair and reload</button>' +
+    (TL_ERR.length ? '<p class="faint small" style="margin-top:18px">' + esc(TL_ERR.slice(0, 3).join('; ')) + '</p>' : '') + '</div>';
+  var msg = function (t) { document.getElementById('tl-rep-msg').textContent = t; };
+  var run = function () {
+    msg('Downloading a fresh copy…');
+    tlRepair(function (err) { msg(navigator.onLine === false ? 'You’re offline. Connect to the internet, then tap Repair and reload.' : 'Repair didn’t finish (' + err.message + '). Try again in a minute.'); });
+  };
+  document.getElementById('tl-rep').onclick = run;
+  if (auto) run();
+};
+</script>
 <script src="core.js"></script>
 <script src="app.js"></script>
 <script src="reader.js"></script>
 <script src="views.js"></script>
 <script>
-  document.querySelectorAll('#tabs a').forEach(a => a.insertAdjacentHTML('afterbegin', A.I[a.dataset.tab]));
-  A.boot();
+  // every script ran? (a file that failed to download, or arrived empty, leaves its part of the app missing)
+  const missing = [];
+  if (!window.TL) missing.push('core.js');
+  if (!window.A || !A.boot || !A.views) missing.push('app.js');
+  else { if (!A.views.read) missing.push('reader.js'); if (!A.views.start || !A.views.settings) missing.push('views.js'); }
+  if (missing.length) tlFail(missing);
+  else {
+    document.querySelectorAll('#tabs a').forEach(a => a.insertAdjacentHTML('afterbegin', A.I[a.dataset.tab]));
+    A.boot();
+  }
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     const hadController = !!navigator.serviceWorker.controller;
     let reloading = false;
