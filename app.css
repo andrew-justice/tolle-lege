@@ -244,7 +244,7 @@ main#view { padding-bottom: calc(var(--tabbar) + var(--safe-b) + 24px); min-heig
 .scripture .head { margin: 1.4em 0 .5em; text-indent: 0; text-align: center; font-size: .82em; font-variant-caps: all-small-caps; letter-spacing: .06em; color: var(--accent); }
 .scripture .d { margin: .2em 0 .6em; text-indent: 0; font-style: italic; color: var(--ink-2); font-size: .92em; }
 .scripture .sp { margin: .8em 0 .1em; text-indent: 0; font-variant-caps: all-small-caps; letter-spacing: .05em; color: var(--ink-2); font-size: .9em; }
-.scripture .v { font: 600 .56em var(--sans); color: var(--accent); vertical-align: .55em; line-height: 0; padding: 0 .18em 0 .06em; user-select: none; -webkit-user-select: none; }
+.scripture .v { font: 600 .56em var(--sans); color: var(--accent); vertical-align: .55em; line-height: 0; padding: 0 .18em 0 .06em; user-select: none; -webkit-user-select: none; white-space: nowrap; }
 .scripture .vs { border-radius: 3px; transition: background-color .25s; cursor: pointer; }
 .scripture .vs.sel { background: var(--accent-soft); box-shadow: 0 0 0 2px var(--accent-soft); }
 .scripture .vs.h1 { background: var(--hl1); } .scripture .vs.h2 { background: var(--hl2); } .scripture .vs.h3 { background: var(--hl3); } .scripture .vs.h4 { background: var(--hl4); }
@@ -480,3 +480,5 @@ label.field > span { display: block; font: 500 13px var(--sans); color: var(--in
 .theme-card.on { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
 .theme-card .tc-badge { flex: none; padding: 2px 7px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font: 600 11px/1.3 var(--sans); }
 .chip .dot { display: inline-block; width: 11px; height: 11px; margin: 0 6px -1px 0; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--paper); }
+.scripture .vs.fill { color: var(--ink-2); }
+.scripture .fill-tag { margin: 0 4px 0 1px; padding: 0 3px; border-radius: 3px; border: 1px solid var(--rule); font: 600 9px/1.4 var(--sans); letter-spacing: .04em; color: var(--ink-3); vertical-align: 2px; }

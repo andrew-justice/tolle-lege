@@ -518,9 +518,10 @@
       const indent = +((pPr.match(/<w:ind [^>]*w:(?:left|start)="(-?\d+)"/) || [])[1] || 0);
       const dropCap = /w:dropCap="(drop|margin)"/.test(pPr);
       const runs = [];
-      const rRe = /<w:r[ >][\s\S]*?<\/w:r>/g;
+      const rRe = /<w:r[ >][\s\S]*?<\/w:r>|<w:bookmarkStart [^>]*w:name="([^"]+)"[^>]*\/>/g;
       let r;
       while ((r = rRe.exec(p))) {
+        if (r[1] != null) { runs.push({ t: '', anchorId: r[1] }); continue; }
         const run = r[0];
         const sup = /<w:vertAlign w:val="superscript"\/>/.test(run) || /<w:position w:val="\d+"/.test(run);
         const bold = /<w:b\/>|<w:b w:val="(1|true|on)"\/>/.test(run);
@@ -591,11 +592,11 @@
   // Corinthians", "The Holy Gospel according to Saint John", "The Book of the Prophet Isaiah", …)
   const ORDN = { first: '1', second: '2', third: '3', fourth: '4', '1st': '1', '2nd': '2', '3rd': '3', '4th': '4', 1: '1', 2: '2', 3: '3', 4: '4', i: '1', ii: '2', iii: '3', iv: '4' };
   TL.bookFromHeading = function (bible, text) {
-    let s = text.toLowerCase().replace(/[’']/g, "'").replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    let s = text.toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[’']/g, "'").replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!s || s.length > 90) return null;
     const direct = bible.alias[s.replace(/[\s']+/g, '')];
     if (direct) return direct;
-    const called = s.match(/\bcalled (?:the )?(.+)$/); if (called) s = called[1];
+    const called = /\b(book|books|letter|epistle|gospel|moses)\b.*\bcalled\b/.test(s) && s.match(/\bcalled (?:the )?(.+)$/); if (called) s = called[1];
     let ord = '';
     const om = s.match(/^(?:the )?(first|second|third|fourth|1st|2nd|3rd|4th|[1-4]|iv|iii|ii|i) /);
     if (om) { ord = ORDN[om[1]]; s = s.slice(om[0].length); }
@@ -615,44 +616,90 @@
     return bible.alias[(ord + s).replace(/[\s']+/g, '')] || null;
   };
 
+  // Many ebooks mark verses with ids like "bttGen_1_2", "GEN.1.2" or "Sam_1_3_4" (book number, chapter, verse).
+  // Returns { book (or null), c, v } or null.
+  TL.anchorRef = function (bible, id) {
+    const m = /^([A-Za-z]{1,12})[._:-]?(\d{1,3})[._:-](\d{1,3})(?:[._:-](\d{1,3}))?$/.exec(String(id || ''));
+    if (!m) return [];
+    const L = m[1].toLowerCase();
+    const find = pre => { for (let k = 0; k <= L.length - 2; k++) { const b = bible.alias[pre + L.slice(k)]; if (b) return b; } return null; };
+    if (m[4] != null) { // book number, chapter, verse
+      const b = +m[2] >= 1 && +m[2] <= 4 ? find(m[2]) : null;
+      return b && +m[3] && +m[4] ? [{ book: b, c: +m[3], v: +m[4] }] : [];
+    }
+    // two numbers: chapter and verse, or (for a numbered book) book number and chapter, as in "Kings_1_4"
+    const out = [];
+    if (+m[2] && +m[3]) out.push({ book: find(''), c: +m[2], v: +m[3] });
+    const nb = +m[2] >= 1 && +m[2] <= 4 ? find(m[2]) : null;
+    if (nb && +m[3]) out.push({ book: nb, c: +m[3], v: 1, chapterOnly: true });
+    return out;
+  };
+
   /* Parse an imported Bible (array of paragraphs) into {BOOK: {chapter: {verse: text}}}.
      Walks the paragraphs in order: book headings switch books (a table of contents at the front is
      tolerated), chapter markers come from headings, "Chapter N", drop caps or standalone numbers that fit
      the expected sequence, and verse numbers (superscript preferred) split the running text. Page
      numbers, running heads, footnote markers and notes sections are skipped. Verse text may start with
      "¶" (new paragraph), then "\u0002" (set as poetry), then a heading between \u0001 marks (a psalm
-     superscription); "\n" marks a line break inside a verse of poetry. */
+     superscription); "\n" marks a line break inside a verse of poetry. A verse that is only "\u0003" was
+     printed together with the one before it ("7, 8"). */
   const ROMAN = s => { const v = { i: 1, v: 5, x: 10, l: 50, c: 100 }; let n = 0; for (let i = 0; i < s.length; i++) { const a = v[s[i]], b = v[s[i + 1]] || 0; n += a < b ? -a : a; } return n; };
-  TL.ignPlain = t => String(t || '').replace(/^¶/, '').replace(/\u0002/g, '').replace(/\u0001[^\u0001]*\u0001/g, '').replace(/\s*\n\s*/g, ' ').trim();
+  TL.ignPlain = t => String(t || '').replace(/^¶/, '').replace(/\u0003/g, '').replace(/\u0002/g, '').replace(/\u0001[^\u0001]*\u0001/g, '').replace(/\s*\n\s*/g, ' ').trim();
   TL.parseImportedBible = function (bible, paras) {
     const data = {}, report = { books: {}, warnings: [] };
     let bk = null, ch = 0, nextV = 1, C = null, curV = 0;
     let lastBookIdx = -1, skipping = false, pending = '', newPara = false, poetry = false; // lastBookIdx: last book that received verses
     let carry = '', headPending = ''; // a title seen after a chapter's last verse, for the next chapter
+    let bookVerses = 0, supVerses = 0, plainVerses = 0; // verses started in this book; how verse numbers are printed
+    const seenBooks = new Set(); // books that have received a few verses
+    let danAdd = 0, addN = 0; // Daniel 3 additions: 1 inside the Prayer and Song, 2 after them
+    let estV = 0, estN = 0; // Esther: the Vulgate chapter (11–16) of an addition being read, and its last verse
+    let skipV = 0; // the verse a jump in the count passed over ("14, 16"): a misprinted number may stand for it
+    const estMap = (vc, n) => {
+      if (vc === 11 && n === 1) return [10, 14];       // the closing note
+      if (vc === 11 || vc === 12) return [1, 1];       // A: Mordecai's dream, before 1:1
+      if (vc === 13 && n <= 7) return [3, 13];         // B: the king's first letter
+      if (vc === 13) return [4, 10 + n];               // C: Mordecai's prayer, 13:8–18 → 4:18–28
+      if (vc === 14) return [4, 28 + n];               // C: Esther's prayer, 14:1–19 → 4:29–47
+      if (vc === 15) return [5, n <= 10 ? 1 : 2];      // D: Esther before the king
+      if (vc === 16) return [8, 13];                   // E: the king's second letter
+      return null;
+    };
     const isHeadingStyle = st => /heading|title|subtitle|toc/i.test(st || '');
     const isPoetryStyle = st => /poe|line|quote|psalm|stanza/i.test(st || '');
     const versesInBook = () => (bk && data[bk.id] ? Object.values(data[bk.id]).reduce((n, x) => n + Object.keys(x.t).length, 0) : 0);
     const chapterFull = () => !C || Object.keys(C.t).length >= Math.max(1, Math.floor(bk.vc[ch - 1] * 0.6));
     const setChapter = c => {
-      ch = c; nextV = 1; curV = 0; pending = ''; headPending = carry; carry = '';
+      ch = c; nextV = 1; curV = 0; pending = ''; headPending = carry; carry = ''; danAdd = 0; skipV = 0;
       data[bk.id] = data[bk.id] || {};
       C = data[bk.id][ch] = data[bk.id][ch] || { t: {}, p: {}, h: {}, q: {} };
     };
-    const setBook = b => { bk = b; ch = 0; C = null; curV = 0; nextV = 1; pending = ''; skipping = false; if (b.chapters === 1) setChapter(1); };
+    const setBook = b => { bk = b; ch = 0; C = null; curV = 0; nextV = 1; pending = ''; skipping = false; bookVerses = 0; if (b.chapters === 1) setChapter(1); };
     // mode: 'raw' joins text exactly as it ran in the paragraph; 'sp' and 'br' join a new paragraph's text
     const add = (v, text, mode = 'raw') => {
       if (!text) return;
-      const prev = C.t[v] || '';
+      const prev = C.t[v] === '\u0003' ? '' : C.t[v] || '';
       if (!prev) { C.t[v] = text.replace(/^\s+/, ''); return; }
       if (prev.length > 4000) { if (!C.long) { C.long = 1; report.warnings.push(`${bk.name} ${ch}:${v} ran long; the layout may not have been recognized`); } return; } // no verse is this long
       C.t[v] = mode === 'raw' ? prev + text : (/\s$/.test(prev.slice(-1)) ? prev.trimEnd() : prev) + (mode === 'br' ? '\n' : ' ') + text.replace(/^\s+/, '');
     };
-    const startVerse = n => {
-      if (bk.index > lastBookIdx) lastBookIdx = bk.index;
-      if (!C.t[n]) { C.t[n] = ''; if (newPara) C.p[n] = 1; if (poetry) C.q[n] = 1; }
+    const startVerse = (n, sup) => {
+      if (!C.t[n]) { C.t[n] = ''; if (newPara) C.p[n] = 1; if (poetry) C.q[n] = 1; if (++bookVerses >= 5) { seenBooks.add(bk.id); if (bk.index > lastBookIdx) lastBookIdx = bk.index; } }
+      if (sup === true) supVerses++; else if (sup === false) plainVerses++;
       if (pending) { if (n === 1 && bk.id === 'PSA') C.h[1] = pending.trim(); pending = ''; }
       if (headPending) { if (n <= 2 && bk.id === 'PSA' && !C.h[1]) C.h[1] = headPending.trim(); headPending = ''; }
-      curV = n; nextV = n + 1; newPara = false;
+      curV = n; nextV = n + 1; newPara = false; skipV = 0;
+    };
+    // "7, 8": verse 7's text is both verses; 8 is kept as a mark so it isn't taken for missing
+    const joinTo = to => { for (let v = curV + 1; v <= to; v++) if (!C.t[v]) C.t[v] = '\u0003'; nextV = to + 1; };
+    // "14, 16, 16": the first 16 stood for the 15 the count passed over, so its text moves there
+    const misprint = n => {
+      if (!(skipV && n === curV && skipV === n - 1 && !C.t[skipV] && (C.t[n] || '').trim())) return false;
+      C.t[skipV] = C.t[n]; C.t[n] = '';
+      if (C.p[n]) { C.p[skipV] = 1; delete C.p[n]; }
+      if (C.q[n]) C.q[skipV] = 1;
+      report.warnings.push(`${bk.name} ${ch}:${skipV} is printed as ${n}`); skipV = 0; newPara = false;
+      return true;
     };
     // first words of the next paragraph that holds text (skipping page numbers and running heads), for a
     // verse number printed at the very end of a line
@@ -679,21 +726,22 @@
       const bcm = (isHeadingStyle(p.style) || headingish) && text.length < 60 ? text.match(/^(.+?)\s+(\d{1,3})$/) : null;
       if (bcm) {
         const b2 = TL.bookFromHeading(bible, bcm[1]);
-        if (b2 && b2 !== bk && +bcm[2] === 1 && (b2.index > lastBookIdx || !bk || versesInBook() === 0)) { setBook(b2); if (b2.chapters > 1) setChapter(1); continue; }
+        if (b2 && b2 !== bk && +bcm[2] === 1 && (b2.index > lastBookIdx || !seenBooks.has(b2.id) || !bk || bookVerses < 5)) { setBook(b2); if (b2.chapters > 1) setChapter(1); continue; }
       }
       const maybeBook = text.length < 90 ? TL.bookFromHeading(bible, text.replace(/^\d+\.\s*/, '')) : null;
       if (maybeBook && maybeBook !== bk) {
-        const forward = maybeBook.index > lastBookIdx;
-        const empty = !bk || versesInBook() === 0;
+        const forward = maybeBook.index > lastBookIdx || !seenBooks.has(maybeBook.id);
+        const empty = !bk || bookVerses < 5;
         if ((forward && (headingish || text.length <= 40)) || (empty && headingish) || (isHeadingStyle(p.style) && headingish)) { setBook(maybeBook); continue; }
       }
+      if (maybeBook && !/[.;,!?"”’]$/.test(text)) continue; // a book's name on its own line (a contents list, a running head)
       // 2) notes sections are skipped until the next book
       if (/^(?:foot|end)?notes?$|^notes? (?:on|to) |^textual notes|^cross[- ]references$/i.test(text)) { skipping = true; continue; }
       poetry = p.indent > 0 || isPoetryStyle(p.style);
       // 3) "Genesis 1:1 In the beginning…" or "1:1 In the beginning…" lines; bare references are running heads
       const rm = text.match(refRe);
       if (rm) {
-        const named = rm[1] ? TL.bookFromHeading(bible, rm[1]) || bible.alias[rm[1].toLowerCase().replace(/[\s.]+/g, '')] : null;
+        const named = rm[1] && !skipping ? TL.bookFromHeading(bible, rm[1]) || bible.alias[rm[1].toLowerCase().replace(/[\s.]+/g, '')] : null;
         const rb = named || (rm[1] ? null : (!skipping && bk));
         if (rb && rm[4]) {
           if (rb !== bk) setBook(rb);
@@ -726,55 +774,137 @@
       const tokens = []; let buf = '';
       const flush = () => {
         if (!buf) return;
-        const norm = buf.replace(/[[(](\d{1,3})[\])]\s*/g, ' $1 ').replace(/(^|\s)(\d{1,3})\.\s+(?=[A-Za-z“"‘'(])/g, '$1$2 ');
-        norm.split(/(\b\d{1,3}\b)/).forEach(s => { if (/^\d{1,3}$/.test(s)) tokens.push({ num: parseInt(s, 10), sup: false, raw: s }); else if (s) tokens.push({ text: s }); });
+        const norm = buf.replace(/(^|\s)(\d{1,3})\.\s+(?=[A-Za-z“"‘'(])/g, '$1$2 ');
+        norm.split(/(\[\d{1,3}\]|\(\d{1,3}\)|\b\d{1,3}\b)/).forEach(s => {
+          if (/^\d{1,3}$/.test(s)) tokens.push({ num: parseInt(s, 10), sup: false, raw: s });
+          else if (/^[[(]\d{1,3}[\])]$/.test(s)) tokens.push({ num: parseInt(s.slice(1), 10), sup: false, raw: s, br: true });
+          else if (s) tokens.push({ text: s });
+        });
         buf = '';
       };
       (refRest != null ? [{ t: refRest, sup: false }] : p.runs).forEach(run => {
+        if (run.anchorId) {
+          const cands = TL.anchorRef(bible, run.anchorId);
+          const a = cands.find(x => x.book === bk) || cands.find(x => !x.book);
+          if (a) { flush(); tokens.push({ anch: a }); }
+          return;
+        }
         if (/foot|endnote|annotation|comment/i.test(run.rstyle || '')) return;
         const t = run.t.replace(/[\u00a0\u2007\u202f]/g, ' ');
         if (/^\s*\d{1,3}\s*$/.test(t) && (/chapter|drop/i.test(run.rstyle || '') || (run.size && run.size >= 36))) { flush(); tokens.push({ chap: parseInt(t, 10) }); return; }
         if (run.sup && /^\s*\d{1,3}\s*$/.test(t)) { flush(); tokens.push({ num: parseInt(t, 10), sup: true }); return; }
+        const rg = run.sup && t.match(/^\s*(\d{1,3})\s*(?:[,–—-]|\band\b)\s*(\d{1,3})\s*$/);
+        if (rg && +rg[2] > +rg[1] && +rg[2] - +rg[1] <= 3) { flush(); tokens.push({ num: +rg[1], sup: true, to: +rg[2] }); buf = ' '; return; } // "7, 8": verses printed as one
         if (run.sup && /^\s*[a-z*†‡§]{1,2}\s*$/i.test(t)) return; // footnote letter
         buf += t;
       });
       flush();
       if (!tokens.length) continue;
       if (!C) {
-        // before any chapter marker: start chapter 1 only when the paragraph opens with verse 1 or a drop cap
+        // before any chapter marker: start chapter 1 only when the paragraph opens with verse 1, a drop cap or a verse anchor
+        const a = tokens.find(x => x.anch && x.anch.book === bk && x.anch.c <= bk.chapters);
         const f = tokens.find(x => x.num != null || x.chap != null || (x.text && x.text.trim()));
-        if (f && (f.chap === 1 || f.num === 1)) setChapter(1); else continue;
+        if (a) setChapter(a.anch.c); else if (f && (f.chap === 1 || f.num === 1)) setChapter(1);
+        else if (bk.id === 'EST' && f && f.num >= 11 && f.num <= 16) setChapter(1); // Esther opening with Mordecai's dream (11:2)
+        else continue;
       }
       // prose after the last verse of a book (an introduction to the next book) is not scripture
-      if (refRest == null && C && ch === bk.chapters && curV >= bk.vc[ch - 1] && text.length > 200 && !tokens.some(x => x.chap != null || (x.num != null && (x.sup || x.num === curV + 1 || x.num === curV + 2))) && /[.!?]["”’']*\s*$/.test((C.t[curV] || '').slice(-16))) continue;
+      if (refRest == null && C && ch === bk.chapters && curV >= bk.vc[ch - 1] && text.length > 200 && !tokens.some(x => x.anch || x.chap != null || (x.num != null && (x.sup || x.num === curV + 1 || x.num === curV + 2))) && /[.!?]["”’']*\s*$/.test((C.t[curV] || '').slice(-16))) continue;
       // a short italic line after a chapter's last verse is the title of the next chapter (a psalm's superscription)
-      if (refRest == null && C && curV > 0 && curV >= bk.vc[ch - 1] && allItalic && text.length < 240 && !tokens.some(x => x.num != null || x.chap != null)) { carry = text; continue; }
+      if (refRest == null && C && curV > 0 && curV >= bk.vc[ch - 1] && allItalic && text.length < 240 && !tokens.some(x => x.anch || x.num != null || x.chap != null)) { carry = text; continue; }
       if (refRest == null) newPara = true;
       poetry = p.indent > 0 || isPoetryStyle(p.style);
       let ti = 0;
-      const t0 = tokens[0];
-      if (t0 && t0.num != null && !t0.sup && ch > 0 && t0.num === ch + 1 && t0.num !== nextV && nextV > 3 && plausibleChapter(t0.num, false)) { setChapter(t0.num); ti = 1; }
+      // a chapter number opening the paragraph (anchors in front of it take no room)
+      let k0 = 0; while (tokens[k0] && tokens[k0].anch) k0++;
+      if (bk.id === 'EST' && tokens[k0] && tokens[k0].num != null && !tokens[k0].sup) {
+        const X = tokens[k0].num, br = tokens[k0].br;
+        if (X >= 11 && X <= 16) {
+          estV = X; estN = 0; tokens.splice(k0, 1);
+          const nx = tokens.slice(k0).find(x => x.num != null || (x.text && x.text.trim()));
+          if (nx && nx.text) { const m = estMap(X, 1); if (m) { if (m[0] !== ch) setChapter(m[0]); if (m[1] !== curV) startVerse(m[1]); estN = 1; } } // its first verse printed without a number
+        }
+        else if (br && X >= 1 && X <= 10) { estV = 0; if (X > ch) setChapter(X); tokens.splice(k0, 1); }
+        else if (X === ch) { estV = 0; tokens.splice(k0, 1); }
+        else if (X === ch + 1) estV = 0;
+      }
+      const t0 = tokens[k0];
+      const supStyle = supVerses > 20 && supVerses > 4 * plainVerses;
+      const chapterDone = C && Object.keys(C.t).length >= bk.vc[ch - 1];
+      // the number after it settles a chapter number that is also the next verse's: "13 … 14" is verse 13, "13 … 2" is chapter 13
+      const n1 = t0 && t0.num != null ? (tokens.slice(k0 + 1).find(x => x.num != null) || {}).num : null;
+      if (t0 && t0.num != null && !t0.sup && ch > 0 && t0.num === ch + 1 && (nextV > 3 || chapterDone || pending.length > 400) && (plausibleChapter(t0.num, false) || pending.length > 400) && (t0.num !== nextV || chapterDone || (supStyle && chapterFull() && n1 !== t0.num + 1) || pending.length > 400)) {
+        if (pending.length > 400) report.warnings.push(`${bk.name} ${ch} had no verse numbers`);
+        setChapter(t0.num); tokens.splice(k0, tokens[k0 + 1] && tokens[k0 + 1].br ? 2 : 1);
+      }
       let first = true;
       const put = text => {
         if (curV) add(curV, text, first ? (poetry ? 'br' : 'sp') : 'raw');
         else pending += (first && pending ? (poetry ? '\n' : ' ') : '') + text;
         if (text.trim()) first = false;
       };
+      let echo = null; // the printed number that repeats an anchor's verse (or chapter)
       for (; ti < tokens.length; ti++) {
         const tk = tokens[ti];
+        if (tk.anch) {
+          let { book: ab, c: ac, v: av } = tk.anch;
+          if (bk.id === 'DAN' && ch === 3 && ac === 3 && danAdd) av = danAdd === 1 ? Math.min(90, 23 + av) : av >= 24 && av <= 30 ? av + 67 : av;
+          if (bk.id === 'EST' && (ac >= 11 || estV)) continue; // the additions are placed by their printed numbers
+          const same = ab === bk; // an anchor naming another book is only trusted where it agrees with the text
+          let nn = null; for (let j = ti + 1; j < tokens.length; j++) { if (tokens[j].num != null || tokens[j].chap != null || tokens[j].anch) { nn = tokens[j]; break; } if (tokens[j].text && tokens[j].text.trim()) break; }
+          const nv = nn && (nn.num != null ? nn.num : nn.chap);
+          const confirmed = nv != null && (nv === av || (av === 1 && nv === ac));
+          const near = ac === ch || (ac === ch + 1 && av <= 2);
+          const inSeq = (ac === ch && av === nextV) || (ac === ch + 1 && av === 1);
+          let label = confirmed;
+          if (nv == null && ac === ch && curV === 0 && av > 2) continue; // a bookmark misplaced at the chapter's start
+          if (ac < ch && !(ac === ch - 1 && curV <= 3 && confirmed)) continue; // back only to undo a chapter just started too early; otherwise a stray cross-reference bookmark
+          if (ac > ch && av > 2 && C && !chapterFull()) continue; // ahead into the middle of a later chapter while this one is unfinished: a mislabeled bookmark
+          if (nv != null && !confirmed) {
+            // the printed number disagrees with the anchor: whichever continues the count is right
+            if (!same || !inSeq || (ac === ch && nv === nextV)) continue;
+            label = true; report.warnings.push(`${bk.name} ${ac}:${av} is printed as ${nv}`);
+          }
+          if (ac < 1 || ac > bk.chapters || !(same ? confirmed || near || label : near && (confirmed || ac === ch))) continue;
+          if (ac !== ch) setChapter(ac);
+          if (curV === 0 && av > 1 && pending.trim()) { const pv = pending; pending = ''; startVerse(1); add(1, pv); }
+          if (av === curV) misprint(av);
+          if (av !== curV) startVerse(av, true);
+          echo = label ? nn : null; first = false;
+          continue;
+        }
+        if (echo && tk === echo) { echo = null; if (tk.to && curV === tk.num) joinTo(tk.to); continue; }
         if (tk.chap != null) { if (plausibleChapter(tk.chap, true)) setChapter(tk.chap); continue; }
         if (tk.num == null) { put(tk.text); continue; }
+        if (tk.br && ti > 0 && (tokens[ti - 1].num != null || tokens[ti - 1].chap != null)) continue; // "117 [116]": the other numbering
         const n = tk.num, nt = tokens[ti + 1];
         const nextText = nt && nt.text ? nt.text : ti === tokens.length - 1 ? peekText(pi) : '';
-        const looksVerse = tk.sup || /^\s*[“"‘'(\[—–-]*[A-Za-z]/.test(nextText);
+        const looksVerse = tk.sup || /^\s*(?:[“"‘'(\[—–-]\s*)*[A-Za-z]/.test(nextText);
         if (!looksVerse && !nextText.trim() && tokens[ti + 2] && tokens[ti + 2].num === n + 1) { if (n === nextV) nextV = n + 1; continue; } // verse number with no text (an omitted verse)
-        if (looksVerse && curV === 0 && n === 2 && pending.trim()) {
-          const pv = pending; pending = ''; startVerse(1); add(1, pv); startVerse(2); first = false; continue; // verse 1 printed without its number
+        if (bk.id === 'EST' && (looksVerse || tk.sup)) {
+          if (estV && (estN === 0 || n === estN + 1 || n === estN + 2)) {
+            const m = estMap(estV, n);
+            if (m) { if (m[0] !== ch) setChapter(m[0]); if (m[1] !== curV) startVerse(m[1], !!tk.sup); estN = n; first = false; continue; }
+          } else if (estV) estV = 0; // the count broke off: back in the Hebrew text
+          if (!estV && n === curV) continue; // "13" again after an addition placed in 8:13
         }
-        if (looksVerse && n === nextV) { startVerse(n); first = false; continue; }
-        if (looksVerse && n === 1 && nextV > 5 && (tk.sup || ti === 0) && ch < bk.chapters) { setChapter(ch + 1); startVerse(1); first = false; continue; }
+        if (bk.id === 'DAN' && ch === 3 && looksVerse) {
+          if (danAdd === 0 && curV >= 23 && n === 1) { danAdd = 1; addN = 1; startVerse(24, !!tk.sup); first = false; continue; }
+          if (danAdd === 1) {
+            if (n === 24 && addN >= 50) { danAdd = 2; startVerse(91, !!tk.sup); first = false; continue; }
+            if (n === addN + 1 || n === addN + 2) { addN = n; const v = Math.min(90, 23 + n); if (v !== curV) startVerse(v, !!tk.sup); first = false; continue; }
+          }
+          if (danAdd === 2 && n >= 25 && n <= 30) { startVerse(n + 67, !!tk.sup); first = false; continue; }
+        }
+        if (looksVerse && curV === 0 && n >= 2 && n <= 5 && pending.trim()) {
+          // verse 1 printed without its number (a drop cap in its place), sometimes with the next number or two missing as well
+          const pv = pending; pending = ''; startVerse(1); add(1, pv); if (n > 2) report.warnings.push(`${bk.name} ${ch}:${n} follows ${ch}:1`); startVerse(n, !!tk.sup); first = false; continue;
+        }
+        if (looksVerse && n === nextV) { startVerse(n, !!tk.sup); if (tk.to) joinTo(tk.to); first = false; continue; }
+        if (looksVerse && n === 1 && nextV > 5 && (tk.sup || ti === 0) && ch < bk.chapters && chapterFull() && !(ti > 0 && tokens[ti - 1].num != null)) { setChapter(ch + 1); startVerse(1); first = false; continue; }
         const seqNext = () => { for (let j = ti + 1; j < tokens.length; j++) if (tokens[j].num != null) return tokens[j].num === n + 1; return false; };
-        if (looksVerse && curV > 0 && n > nextV && ((n <= nextV + 2 && (!tk.sup || /^\s*[“"‘'(\[—–-]*[A-Z]/.test(nextText))) || (n <= nextV + 5 && seqNext()))) { report.warnings.push(`${bk.name} ${ch}:${n} follows ${ch}:${nextV - 1}`); startVerse(n); first = false; continue; }
+        if (looksVerse && curV > 0 && n > nextV && ((n <= nextV + 2 && (!tk.sup || /^\s*(?:[“"‘'(\[—–-]\s*)*[A-Z]/.test(nextText))) || (n <= nextV + 5 && seqNext()))) { report.warnings.push(`${bk.name} ${ch}:${n} follows ${ch}:${nextV - 1}`); const sk = n === nextV + 1 ? nextV : 0; startVerse(n); skipV = sk; first = false; continue; }
+        if (looksVerse && misprint(n)) { first = false; continue; }
         if (tk.sup) continue; // stray marker
         put(tk.raw);
       }

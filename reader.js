@@ -92,21 +92,57 @@
   A.useIgn = id => A.S.settings.trans === 'ign' && A.ignHas(id);
   // Imported text: "¶" starts a paragraph, "\u0002" marks poetry (lines split on "\n"), and a heading
   // between \u0001 marks (a psalm superscription) comes before the verse.
+  // Imported text: "¶" starts a paragraph, "\u0002" marks poetry (lines split on "\n"), and a heading
+  // between \u0001 marks (a psalm superscription) comes before the verse. Verses the import didn't find are
+  // filled from the World English Bible (opt.web) and marked, so a chapter never has silent gaps.
   A.renderIgnChapter = function (bk, chapterObj, c, opt = {}) {
-    const vs = Object.keys(chapterObj || {}).map(Number).sort((a, b) => a - b);
-    const base = A.bible.chStart[bk.index][c - 1];
+    const [ca, cb] = A.bible.chapterSlots(bk.index, c);
     const lo = opt.fromV || 1, hi = opt.toV || 999;
-    const cited = A.citedSet(base, base + bk.vc[c - 1] - 1);
+    const webCh = opt.web && opt.web.ch[c - 1];
+    const cited = A.citedSet(ca, cb);
+    // verse numbers to show: the imported ones in range, plus any the built-in text has there, plus (at a
+    // chapter's edges) imported verses outside the built-in numbering
+    const imp = Object.keys(chapterObj || {}).map(Number);
+    const webNums = []; for (let s = ca; s <= cb; s++) webNums.push([A.bible.firstVerseNum(s), s]);
+    const webMax = webNums.length ? webNums[webNums.length - 1][0] : 0;
+    const want = new Set(imp.filter(v => (v >= lo && v <= hi) || (opt.toV == null && opt.fromV == null) || (hi >= webMax && v > webMax) || (lo <= 1 && v < 1)));
+    if (webCh) webNums.forEach(([v]) => { if (v >= lo && v <= hi) want.add(v); });
+    // verses printed together with the one before ("7, 8"), or whose number was lost so that their text
+    // ran into it (the verse before is as long as both together in the built-in text): one label, "7–8"
+    const joined = {}, upto = {};
+    const webLen = v => { const wn = webNums.find(x => x[0] === v); return wn && webCh ? TL.plain(webCh.v[wn[1] - ca] || '').length : 0; };
+    const all = [...new Set([...imp, ...webNums.map(x => x[0])])].sort((a, b) => a - b);
+    all.forEach(v => {
+      const t = chapterObj[v];
+      if (t !== '\u0003' && t != null) return;
+      let b = v - 1; while (b > 0 && (joined[b] || chapterObj[b] === '\u0003')) b = joined[b] || b - 1;
+      if (chapterObj[b] == null || chapterObj[b] === '\u0003') return;
+      if (t == null) {
+        let sum = 0; for (let x = b; x <= v; x++) sum += webLen(x);
+        const have = TL.ignPlain(chapterObj[b]).length, own = webLen(b);
+        if (!own || !webLen(v) || have < own * 1.3 || have < sum * 0.75) return;
+      }
+      joined[v] = b; upto[b] = v;
+    });
+    [...want].forEach(v => { if (joined[v]) want.add(joined[v]); }); // a passage starting inside a joined verse shows all of it
+    const vs = [...want].sort((a, b) => a - b);
     let h = `<div class="ch-title"><span class="n">${c}</span><span class="bk">${bk.id === 'PSA' ? 'Psalm' : esc(bk.name)} — Ignatius (RSV-2CE)</span></div>`;
     let open = false, firstP = true;
     const close = () => { if (open) h += '</p>'; open = false; };
     const openP = cls => { close(); h += `<p class="${cls}">`; open = true; };
-    vs.filter(v => v >= lo && v <= hi).forEach(v => {
-      const m = String(chapterObj[v]).match(/^(¶?)(\u0002?)(?:\u0001([^\u0001]*)\u0001)?([\s\S]*)$/);
-      const para = !!m[1], poem = !!m[2], head = m[3], body = m[4];
+    vs.forEach(v => {
       const slot = A.bible.slotOf(bk.index, c, v);
       const cls = ['vs']; if (slot != null && cited.has(slot)) cls.push('c'); if (slot != null && A.S.hl[slot]) cls.push('h' + A.S.hl[slot]); if (slot != null && A.S.notes[slot]) cls.push('nt');
-      const span = (t, num) => `<span class="${cls.join(' ')}" ${slot != null ? `data-s="${slot}"` : ''} data-ign="${v}">${num ? `<span class="v">${v}</span>` : ''}${esc(t)}</span> `;
+      if (joined[v]) return;
+      if (chapterObj[v] == null) { // not in the import: the World English Bible's verse, marked
+        const wn = webNums.find(x => x[0] === v); if (!wn || !webCh) return;
+        if (!open) { openP(firstP ? 'p first' : 'p'); firstP = false; }
+        h += `<span class="${cls.join(' ')} fill" data-s="${wn[1]}" title="From the World English Bible"><span class="v">${v}</span><span class="fill-tag">WEB</span>${esc(TL.plain(webCh.v[wn[1] - ca]))}</span> `;
+        return;
+      }
+      const m = String(chapterObj[v]).match(/^(¶?)(\u0002?)(?:\u0001([^\u0001]*)\u0001)?([\s\S]*)$/);
+      const para = !!m[1], poem = !!m[2], head = m[3], body = m[4];
+      const span = (t, num) => `<span class="${cls.join(' ')}" ${slot != null ? `data-s="${slot}"` : ''} data-ign="${v}">${num ? `<span class="v">${upto[v] ? `${v}–${upto[v]}` : v}</span>` : ''}${esc(t)}</span> `;
       if (head) { close(); h += `<p class="d">${esc(head)}</p>`; firstP = true; }
       if (poem) {
         body.split('\n').forEach((line, i) => { openP(i === 0 ? 'q1' : 'q2'); h += span(line, i === 0); });
@@ -151,7 +187,7 @@
     let body;
     if (A.useIgn(bk.id)) {
       const ig = await A.ignBook(bk.id);
-      body = ig && ig[c] ? A.renderIgnChapter(bk, ig[c], c) : `<p class="faint small">This chapter wasn’t found in your imported Ignatius text; showing the World English Bible.</p>${A.renderChapter(bk, data, c)}`;
+      body = ig && ig[c] ? A.renderIgnChapter(bk, ig[c], c, { web: data }) : `<p class="faint small">This chapter wasn’t found in your imported Ignatius text; showing the World English Bible.</p>${A.renderChapter(bk, data, c)}`;
     } else body = A.renderChapter(bk, data, c);
     const [a, b] = A.bible.chapterSlots(bk.index, c);
     const longCites = A.S.settings.cccMarks ? [...new Set(A.ccc.cites.filter(x => x[1] <= b && x[2] >= a && (x[4] || x[2] - x[1] > 14)).map(x => x[0]))] : [];
@@ -201,7 +237,7 @@
           const data = await A.bookText(bk.id);
           if (A.useIgn(bk.id)) {
             const ig = await A.ignBook(bk.id);
-            if (ig && ig[c]) h += `<div class="chapter scripture">${A.renderIgnChapter(bk, ig[c], c, { fromV: A.bible.firstVerseNum(x), toV: A.bible.lastVerseNum(e) })}</div>`;
+            if (ig && ig[c]) h += `<div class="chapter scripture">${A.renderIgnChapter(bk, ig[c], c, { fromV: A.bible.firstVerseNum(x), toV: A.bible.lastVerseNum(e), web: data })}</div>`;
             else h += `<div class="chapter scripture">${A.renderChapter(bk, data, c, { from: x - ca, to: e - ca })}</div>`;
           } else h += `<div class="chapter scripture">${A.renderChapter(bk, data, c, { from: x - ca, to: e - ca })}</div>`;
           x = e + 1;

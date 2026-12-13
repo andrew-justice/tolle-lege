@@ -630,8 +630,12 @@
   const NOTE_BLOCK = /(^|[\s_-])(fn|ftn|foot|footnotes?|endnotes?|notes?|rearnotes?|annotations?|crossrefs?|xrefs?|cross-?references?)([\s_\d-]|$)/i;
   const VERSE_CLS = /(^|[\s_-])(v|vs|vn|vnum|vno|verse|versenum|verse-?num(ber)?|verseno|sup|super)([\s_\d-]|$)/i;
   const CHAP_CLS = /(^|[\s_-])(chapter|chap|chapnum|chapter-?num(ber)?|cn|drop|dropcap|drop-?cap)([\s_\d-]|$)/i;
-  const POEM_CLS = /(^|[\s_-])(poe|poem|poetry|psalm|stanza|line\d*|lines|q\d?|ql\d?|li\d|indent\d*|ind\d*|verse-?line)([\s_\d-]|$)/i;
+  const POEM_CLS = /(^|[\s_-])(poe|poem|poetry|psalm|stanza|line\d*|lines|q\d?|ql\d?|li\d|indent\d*|ind\d*|verse-?line|hang|hanging)([\s_\d-]|$)/i;
   const HEAD_CLS = /(^|[\s_-])(title|heading|head|hdg|book-?title|book-?name|chapter-?(title|head(ing)?)|ch-?head)([\s_\d-]|$)/i;
+  // "Back to text" links (or ↩) end every note in many ebooks; Scripture never has them
+  const BACK_RE = /^\s*(back(\s+to(\s+the)?\s+(text|verse|reading))?|return(\s+to(\s+the)?\s+text)?|↩\uFE0E?|⤴|↑)\s*\.?\s*$/i;
+  const hasBacklink = el => Array.prototype.some.call(el.getElementsByTagName('a'), a => a.getAttribute('href') && BACK_RE.test(a.textContent || ''));
+  const NOTES_MARK = { style: 'Heading', size: null, indent: 0, margin: 0, poetic: false, dropCap: false, runs: [{ t: 'Notes', sup: false, bold: true, size: null, rstyle: '' }], text: 'Notes' };
   function epubParagraphs(doc, cssMap) {
     const out = [];
     let cur = null;
@@ -659,10 +663,15 @@
         const f = flagsOf(ch);
         if (f.hidden) continue;
         const cls = attr(ch, 'class'), id = attr(ch, 'id');
+        if (id && /\d[._:-]\d/.test(id)) { // a possible verse anchor, kept as an empty run where it stands
+          if (!cur) cur = { style: ctx.blk.style, size: ctx.blk.size || null, indent: 0, margin: ctx.blk.margin || 0, hang: ctx.blk.hang, poetic: ctx.blk.poetic, dropCap: false, runs: [] };
+          cur.runs.push({ t: '', anchorId: id });
+        }
         if (tag === 'br') { if (cur) { flush(); ctx.blk = Object.assign({}, ctx.blk, { poetic: true }); } continue; }
         if (BLOCK_TAGS.has(tag)) {
           flush();
           if (NOTE_BLOCK.test(cls) || /^(fn|ftn|note|endnote|footnote)/i.test(id)) continue; // a note, not Scripture
+          if (tag !== 'body' && tag !== 'div' && tag !== 'section' && hasBacklink(ch)) { out.push(NOTES_MARK); continue; }
           const h = /^h([1-6])$/.exec(tag);
           const lineBreaks = !h && Array.prototype.some.call(ch.childNodes, n => n.nodeType === 1 && (n.localName || '').toLowerCase() === 'br');
           const poetic = POEM_CLS.test(cls) || lineBreaks || ctx.blk.poetic;
@@ -678,7 +687,7 @@
         const isSup = tag === 'sup' || !!f.sup || VERSE_CLS.test(cls);
         const isChap = !isSup && (CHAP_CLS.test(cls) || !!f.big || !!f.dropcap);
         const href = attr(ch, 'href');
-        const noteRef = tag === 'a' && !!href && (/noteref/i.test(etype(ch)) || /(^|[^a-z])(fn|ftn|foot|note|endnote)/i.test(href + ' ' + cls + ' ' + id));
+        const noteRef = tag === 'a' && !!href && (/noteref/i.test(etype(ch)) || /(^|[^a-z])(fn|ftn|foot|note|endnote)/i.test(href + ' ' + cls + ' ' + id) || (href.includes('#') && /^\s*([*†‡§¶#]+|[a-z]{1,2})\s*$/i.test(ch.textContent || '')));
         walk(ch, Object.assign({}, ctx, {
           sup: ctx.sup || isSup, bold: ctx.bold || tag === 'b' || tag === 'strong' || !!f.bold, italic: ctx.italic || tag === 'i' || tag === 'em' || !!f.italic,
           big: ctx.big || isChap, rstyle: noteRef ? 'footnote' : isChap ? 'chapter' : ctx.rstyle,
@@ -747,7 +756,7 @@
       }).join('');
       const found = Object.keys(res.text).length;
       A.openSheet(`<h2>Found ${found} of 73 books</h2>
-        <p class="muted">Check the table, then save. Books that weren’t found keep using the World English Bible.</p>
+        <p class="muted">Check the table, then save. Books that weren’t found keep using the World English Bible, and so does any verse your edition leaves out (it’s marked WEB).</p>
         <div style="max-height:44vh;overflow:auto;margin:10px 0"><table class="table"><tr><th>Book</th><th>Chapters</th><th>Verses</th><th></th></tr>${rows}</table></div>
         <div style="display:flex;gap:8px"><button class="btn" data-a="ign-save" ${found ? '' : 'disabled'}>Save to this phone</button><button class="btn quiet" data-a="close-sheet">Cancel</button></div>
         ${found < 60 ? '<p class="faint small">If most books are missing, the file’s headings may be laid out in an unusual way. An EPUB or Word file with book titles as headings and numbered chapters and verses works best.</p>' : ''}`);
