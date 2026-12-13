@@ -51,14 +51,16 @@
   const defaults = () => ({
     v: 1, plan: null, done: {}, read: '', readDays: {}, xp: 0, badges: {}, quiz: { a: 0, c: 0, run: 0, best: 0, days: {} },
     notes: {}, hl: {}, marks: [], last: null, archive: [], stats: { ccc: 0, maps: {} }, tips: {},
-    settings: { theme: 'auto', fs: 19, red: false, vnums: true, notes: true, cccMarks: true, trans: 'web', grUrl: '', grPages: 0, wpm: 220 },
+    settings: { theme: 'auto', dayTheme: 'missal', nightTheme: 'compline', accent: 'season', fs: 19, red: false, vnums: true, notes: true, cccMarks: true, trans: 'web', grUrl: '', grPages: 0, wpm: 220 },
   });
   function load() {
     try {
       const s = JSON.parse(localStorage.getItem(STORE) || 'null');
       if (!s) return defaults();
       const d = defaults();
-      return Object.assign(d, s, { settings: Object.assign(d.settings, s.settings || {}), quiz: Object.assign(d.quiz, s.quiz || {}), stats: Object.assign(d.stats, s.stats || {}) });
+      const st = Object.assign(d.settings, s.settings || {});
+      if (st.theme === 'light') st.theme = 'missal'; else if (st.theme === 'dark') st.theme = 'compline'; // earlier versions
+      return Object.assign(d, s, { settings: st, quiz: Object.assign(d.quiz, s.quiz || {}), stats: Object.assign(d.stats, s.stats || {}) });
     } catch (e) { return defaults(); }
   }
   A.S = load();
@@ -347,17 +349,74 @@
   A.setTop = function (html) { $('#top').innerHTML = html; };
   A.topTitle = (title, { back, right = '' } = {}) =>
     `${back ? `<button class="icon-btn" data-a="back" aria-label="Back">${A.I.back}</button>` : ''}<h1>${title}</h1>${right}`;
+  /* ---------------- themes ---------------- */
+  A.THEMES = [
+    { id: 'missal', name: 'Missal', desc: 'Clean white, like a Mass book', dark: false },
+    { id: 'vellum', name: 'Vellum', desc: 'Warm, like an old manuscript', dark: false },
+    { id: 'cloister', name: 'Cloister', desc: 'Cool stone, calm in bright light', dark: false },
+    { id: 'compline', name: 'Compline', desc: 'Blue-black for evening', dark: true },
+    { id: 'vigil', name: 'Vigil', desc: 'True black for reading in the dark', dark: true },
+  ];
+  A.ACCENTS = [['season', 'Liturgical season'], ['violet', 'Violet'], ['rose', 'Rose'], ['gold', 'Gold'], ['green', 'Green'], ['red', 'Red'], ['blue', 'Marian blue']];
+  const themeById = id => A.THEMES.find(t => t.id === id);
+  const nightNow = () => matchMedia('(prefers-color-scheme: dark)').matches;
+  A.themeId = () => {
+    const s = A.S.settings;
+    const t = s.theme === 'auto' ? (nightNow() ? s.nightTheme : s.dayTheme) : s.theme;
+    return themeById(t) ? t : (nightNow() ? 'compline' : 'missal');
+  };
+  A.accentId = () => { const a = A.S.settings.accent; return !a || a === 'season' ? TL.liturgical(new Date()).color : a; };
+  A.themeName = () => { const s = A.S.settings; const t = themeById(A.themeId()); return s.theme === 'auto' ? `${themeById(s.dayTheme).name} by day, ${themeById(s.nightTheme).name} by night` : t.name; };
   A.applyTheme = function () {
     const root = document.documentElement;
-    const lit = TL.liturgical(new Date());
-    root.dataset.season = lit.color;
-    if (A.S.settings.theme === 'auto') delete root.dataset.theme; else root.dataset.theme = A.S.settings.theme;
-    root.style.setProperty('--fs', `${A.S.settings.fs}px`);
-    document.body.classList.toggle('red', !!A.S.settings.red);
-    document.body.classList.toggle('no-notes', !A.S.settings.notes);
-    document.body.classList.toggle('no-vnums', !A.S.settings.vnums);
-    const dark = root.dataset.theme === 'dark' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-    const meta = $('meta[name="theme-color"]'); if (meta) meta.content = dark ? '#12141a' : '#fafaf8';
+    const s = A.S.settings, t = A.themeId(), a = A.accentId();
+    root.dataset.theme = t; root.dataset.accent = a;
+    root.style.setProperty('--fs', `${s.fs}px`);
+    document.body.classList.toggle('red', !!s.red);
+    document.body.classList.toggle('no-notes', !s.notes);
+    document.body.classList.toggle('no-vnums', !s.vnums);
+    const meta = $('meta[name="theme-color"]'); if (meta) meta.content = getComputedStyle(root).getPropertyValue('--paper').trim() || '#fafaf8';
+    // remembered for the first paint of the next launch (see index.html)
+    try { localStorage.setItem('tolle-lege.look', JSON.stringify({ t: s.theme, d: s.dayTheme, n: s.nightTheme, a })); } catch (e) { /* private mode */ }
+    document.dispatchEvent(new Event('tl-theme'));
+  };
+  // Theme picker used in Settings and in the reader's text sheet. Each card is drawn in its own theme.
+  A.mountThemePicker = function (box, { compact = false } = {}) {
+    const render = () => {
+      const s = A.S.settings, auto = s.theme === 'auto', cur = A.themeId(), acc = A.accentId();
+      const lit = TL.liturgical(new Date());
+      const badge = th => auto ? (th.id === s.dayTheme ? 'Day' : th.id === s.nightTheme ? 'Night' : '') : (th.id === cur ? 'On' : '');
+      const card = th => { const b = badge(th); return `<button class="theme-card ${b ? 'on' : ''}" data-pick="${th.id}" data-theme="${th.id}" data-accent="${acc}" aria-pressed="${!!b}">
+          <span class="tc-page"><b>1</b>In the beginning, God created the heavens and the <mark>earth</mark>.</span>
+          <span class="tc-name"><span>${th.name}</span>${b ? `<span class="tc-badge">${b}</span>` : ''}</span>${compact ? '' : `<span class="tc-desc">${th.desc}</span>`}</button>`; };
+      box.innerHTML = `<div class="themes ${compact ? 'row' : ''}">${A.THEMES.map(card).join('')}</div>
+        <label class="toggle"><span>Switch with iPhone light and dark mode</span><input type="checkbox" data-auto ${auto ? 'checked' : ''}></label>
+        <p class="faint small" style="margin-top:2px">${auto ? 'Tap a light theme for the day and a dark theme for the night.' : 'This theme stays on day and night.'}</p>
+        ${compact ? '' : `<p class="small muted" style="margin:16px 0 0">Accent color</p>
+        <div class="chips">${A.ACCENTS.map(([id, name]) => `<button class="chip ${(s.accent || 'season') === id ? 'on' : ''}" data-acc="${id}"><span class="dot" data-theme="${cur}" data-accent="${id === 'season' ? lit.color : id}"></span>${name}</button>`).join('')}</div>
+        <p class="faint small">The season accent follows the Church’s calendar: violet in Advent and Lent, gold at Christmas and Easter, green in Ordinary Time, red for the Passion and Pentecost, and rose on Gaudete and Laetare Sundays.</p>`}`;
+    };
+    box.addEventListener('click', e => {
+      const s = A.S.settings;
+      const pick = e.target.closest('[data-pick]'), acc = e.target.closest('[data-acc]');
+      if (pick) {
+        const th = themeById(pick.dataset.pick);
+        if (s.theme === 'auto') { if (th.dark) s.nightTheme = th.id; else s.dayTheme = th.id; }
+        else s.theme = th.id;
+      } else if (acc) s.accent = acc.dataset.acc;
+      else return;
+      A.save(); A.applyTheme();
+    });
+    box.addEventListener('change', e => {
+      if (!e.target.matches('[data-auto]')) return;
+      const s = A.S.settings, cur = A.themeId();
+      if (e.target.checked) { s.theme = 'auto'; if (themeById(cur).dark) s.nightTheme = cur; else s.dayTheme = cur; }
+      else s.theme = cur;
+      A.save(); A.applyTheme();
+    });
+    const onTheme = () => { if (box.isConnected) render(); else document.removeEventListener('tl-theme', onTheme); };
+    document.addEventListener('tl-theme', onTheme);
+    render();
   };
 
   /* ---------------- router ---------------- */

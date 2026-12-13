@@ -232,15 +232,15 @@
       <div style="margin-top:10px">
         ${tgl('vnums', 'Verse numbers', s.vnums)}${tgl('notes', 'Translator’s notes (†)', s.notes)}${tgl('cccMarks', 'Catechism marks (¶)', s.cccMarks)}${tgl('red', 'Words of Jesus in red', s.red)}
       </div>
-      <div class="chips" style="margin-top:14px">${['auto', 'light', 'dark'].map(t => `<button class="chip ${s.theme === t ? 'on' : ''}" data-a="theme" data-t="${t}">${t === 'auto' ? 'Match device' : t === 'light' ? 'Light' : 'Dark'}</button>`).join('')}</div>`);
+      <p class="small muted" style="margin:16px 0 8px">Theme</p><div id="theme-pick-r"></div>`);
+    A.mountThemePicker($('#theme-pick-r'), { compact: true });
     const r = $('#fsr');
     r.addEventListener('input', () => { s.fs = +r.value; $('#fsv').textContent = s.fs + 'px'; A.applyTheme(); A.save(); });
-    $$('#sheet input[type=checkbox]').forEach(cb => cb.addEventListener('change', () => { s[cb.name] = cb.checked; A.save(); A.applyTheme(); A.needsRerender = true; }));
+    $$('#sheet input[type=checkbox][name]').forEach(cb => cb.addEventListener('change', () => { s[cb.name] = cb.checked; A.save(); A.applyTheme(); A.needsRerender = true; }));
     A.sheetOnClose = () => { if (A.needsRerender) { A.needsRerender = false; A.route(); } };
   };
   const tgl = (name, label, on) => `<label class="toggle"><span>${label}</span><input type="checkbox" name="${name}" ${on ? 'checked' : ''}></label>`;
   A.tgl = tgl;
-  A.actions.theme = el => { A.S.settings.theme = el.dataset.t; A.save(); A.applyTheme(); $$('#sheet [data-a=theme]').forEach(b => b.classList.toggle('on', b === el)); };
 
   /* ---------------- book / chapter picker ---------------- */
   A.actions.picker = () => {

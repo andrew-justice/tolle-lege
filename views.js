@@ -488,8 +488,9 @@
         ${P ? `<div class="block" style="padding-top:0"><h3>${esc(TL.ORDERS[P.order].name)}, ${P.readings.length} days</h3><p>${fmtDate(parseISO(P.start), { month: 'long', day: 'numeric', year: 'numeric' })} to ${fmtDate(end, { month: 'long', day: 'numeric', year: 'numeric' })} · about ${fmtMin(minutes(A.bible.total / P.days))} a day</p></div>` : ''}
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" data-a="plan-change">${P ? 'Change plan' : 'Choose a plan'}</button>${P ? '<button class="btn small ghost" data-a="plan-restart">Restart from today</button>' : ''}</div>
         <p class="faint small">Changing or restarting a plan keeps every chapter you’ve already read.</p></section>
+      <section class="sec"><header><h2>Theme</h2></header><div id="theme-pick"></div></section>
       <section class="sec"><header><h2>Reading</h2></header>
-        <button class="list" data-a="textsize" style="display:block;width:100%;border-top:0"><span style="display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--rule)"><span class="grow" style="flex:1;text-align:left"><span class="t">Text size and theme</span><span class="s" style="display:block">${s.fs}px · ${s.theme === 'auto' ? 'matches device' : s.theme}</span></span>${chev()}</span></button>
+        <button class="list" data-a="textsize" style="display:block;width:100%;border-top:0"><span style="display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--rule)"><span class="grow" style="flex:1;text-align:left"><span class="t">Text size and verse display</span><span class="s" style="display:block">${s.fs}px · verse numbers ${s.vnums ? 'on' : 'off'} · words of Jesus in red ${s.red ? 'on' : 'off'}</span></span>${chev()}</span></button>
         <label class="field"><span>Reading speed for time estimates — <b id="wpmv">${s.wpm}</b> words a minute</span><input class="slider" type="range" min="140" max="320" step="10" value="${s.wpm}" id="wpm"></label></section>
       <section class="sec"><header><h2>Translation</h2></header>
         <p class="muted" style="margin-top:0">The built-in text is the <b>World English Bible, Catholic Edition</b> — translated from the Hebrew, Aramaic and Greek, and in the public domain.</p>
@@ -508,6 +509,7 @@
         <p class="small muted" style="margin-top:0">Scripture: World English Bible, Catholic Edition (eBible.org, public domain). Catechism: paragraph numbers, headings and Scripture references only; links open the text at scborromeo.org (© Libreria Editrice Vaticana). Maps: Natural Earth. Introductions, insights, timeline and questions were written for this app.</p>
         <button class="btn small quiet" data-a="reset" style="margin-top:6px">Erase all progress</button></section>
     </div>`;
+    A.mountThemePicker($('#theme-pick'));
     const wpm = $('#wpm'); wpm.addEventListener('input', () => { s.wpm = +wpm.value; $('#wpmv').textContent = s.wpm; A.save(); });
     $('#grurl').addEventListener('change', e => { s.grUrl = e.target.value.trim(); A.save(); A.toast('Saved.'); });
     $('#grpages').addEventListener('change', e => { s.grPages = Math.max(0, parseInt(e.target.value, 10) || 0); A.save(); A.toast('Saved.'); });
