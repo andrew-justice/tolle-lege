@@ -492,7 +492,7 @@
     const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
     if (standalone || A.S.tips.install) return '';
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
-    return `<div class="notice"><p>${ios ? 'To read offline, open this page in Safari, tap Share, then <b>Add to Home Screen</b>.' : 'Install this app from your browser menu to read offline.'} Your progress stays on this device.</p><div class="row"><button class="btn small ghost" data-a="tip-off" data-tip="install">Got it</button></div></div>`;
+    return `<div class="notice"><p>${ios ? 'To read offline, open this page in Safari, tap Share, then <b>Add to Home Screen</b>. The Home Screen app keeps its own copy of your progress: to carry over what you’ve done here, use <b>Settings → Export backup</b>, then <b>Restore backup</b> in the app.' : 'Install this app from your browser menu to read offline. Your progress stays on this device.'}</p><div class="row"><button class="btn small ghost" data-a="tip-off" data-tip="install">Got it</button></div></div>`;
   }
   A.actions['tip-off'] = el => { A.S.tips[el.dataset.tip] = 1; A.save(); el.closest('.notice').remove(); };
 

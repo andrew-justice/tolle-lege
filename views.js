@@ -560,6 +560,7 @@
     const steps = [
       () => `${mark}<h1>Tolle Lege</h1><p class="lede">“Take up and read.” A Catholic Bible plan you can finish — in a year, six months, three months or one — with the Catechism, history and maps alongside every day’s reading.</p>
         <p class="muted small" style="margin-top:18px">All 73 books of the Catholic canon in the World English Bible, Catholic Edition. Works offline; your progress stays on this phone.</p>
+        ${/iPhone|iPad|iPod/.test(navigator.userAgent) && !(window.navigator.standalone || matchMedia('(display-mode: standalone)').matches) ? '<p class="muted small">On iPhone, add it to your Home Screen first (Share → <b>Add to Home Screen</b>) and start your plan there: the Home Screen app keeps its own copy of your progress.</p>' : ''}
         <div class="foot"><button class="btn block" data-a="onb" data-step="1">Choose a plan</button>${A.S.plan ? '' : '<label class="btn block quiet" style="cursor:pointer">Restore a backup<input type="file" accept=".json,application/json" id="restore0" hidden></label>'}</div>`,
       () => `<p class="step">Step 1 of 3</p><h1 style="font-size:36px">How long?</h1><p class="lede">The whole Bible, divided evenly by reading time.</p>
         ${TL.LENGTHS.map(L => `<button class="choice ${o.days === L.days ? 'on' : ''}" data-a="onb-days" data-d="${L.days}"><span class="r">${fmtMin(Math.round(A.bible.total / L.days / wpm))} a day</span><div class="t">${L.name}</div><div class="s">${L.days} days</div></button>`).join('')}
