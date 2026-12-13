@@ -655,6 +655,7 @@
     let danAdd = 0, addN = 0; // Daniel 3 additions: 1 inside the Prayer and Song, 2 after them
     let estV = 0, estN = 0; // Esther: the Vulgate chapter (11–16) of an addition being read, and its last verse
     let skipV = 0; // the verse a jump in the count passed over ("14, 16"): a misprinted number may stand for it
+    const pro = {}; let proOn = false; // Sirach's prologue (the translator's foreword), kept as paragraphs
     const estMap = (vc, n) => {
       if (vc === 11 && n === 1) return [10, 14];       // the closing note
       if (vc === 11 || vc === 12) return [1, 1];       // A: Mordecai's dream, before 1:1
@@ -670,11 +671,11 @@
     const versesInBook = () => (bk && data[bk.id] ? Object.values(data[bk.id]).reduce((n, x) => n + Object.keys(x.t).length, 0) : 0);
     const chapterFull = () => !C || Object.keys(C.t).length >= Math.max(1, Math.floor(bk.vc[ch - 1] * 0.6));
     const setChapter = c => {
-      ch = c; nextV = 1; curV = 0; pending = ''; headPending = carry; carry = ''; danAdd = 0; skipV = 0;
+      ch = c; nextV = 1; curV = 0; pending = ''; headPending = carry; carry = ''; danAdd = 0; skipV = 0; proOn = false;
       data[bk.id] = data[bk.id] || {};
       C = data[bk.id][ch] = data[bk.id][ch] || { t: {}, p: {}, h: {}, q: {} };
     };
-    const setBook = b => { bk = b; ch = 0; C = null; curV = 0; nextV = 1; pending = ''; skipping = false; bookVerses = 0; if (b.chapters === 1) setChapter(1); };
+    const setBook = b => { bk = b; ch = 0; C = null; curV = 0; nextV = 1; pending = ''; skipping = false; bookVerses = 0; proOn = false; if (b.chapters === 1) setChapter(1); };
     // mode: 'raw' joins text exactly as it ran in the paragraph; 'sp' and 'br' join a new paragraph's text
     const add = (v, text, mode = 'raw') => {
       if (!text) return;
@@ -755,6 +756,7 @@
       }
       if (skipping || !bk) continue;
       if (refRest == null) {
+      if (!C && bk.id === 'SIR' && /^(?:the\s+)?prologue\b/i.test(text) && text.length < 40) { proOn = true; continue; }
       // 4) chapter markers
       const cm = text.match(/^(?:chapter|chap\.?|psalm|ps\.?)\s+(\d{1,3}|[ivxlc]{1,7})\.?$/i) || text.match(/^(\d{1,4})\.?$/);
       const nameRe = new RegExp(`^${bk.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+(\\d{1,3})$`, 'i');
@@ -806,7 +808,10 @@
         const f = tokens.find(x => x.num != null || x.chap != null || (x.text && x.text.trim()));
         if (a) setChapter(a.anch.c); else if (f && (f.chap === 1 || f.num === 1)) setChapter(1);
         else if (bk.id === 'EST' && f && f.num >= 11 && f.num <= 16) setChapter(1); // Esther opening with Mordecai's dream (11:2)
-        else continue;
+        else {
+          if (proOn) { const t = p.runs.filter(r => !r.anchorId && !r.sup && !/foot|endnote|annotation|comment/i.test(r.rstyle || '')).map(r => r.t).join('').replace(/\s+/g, ' ').trim(); if (t) (pro[bk.id] = pro[bk.id] || []).push(t); }
+          continue;
+        }
       }
       // prose after the last verse of a book (an introduction to the next book) is not scripture
       if (refRest == null && C && ch === bk.chapters && curV >= bk.vc[ch - 1] && text.length > 200 && !tokens.some(x => x.anch || x.chap != null || (x.num != null && (x.sup || x.num === curV + 1 || x.num === curV + 2))) && /[.!?]["”’']*\s*$/.test((C.t[curV] || '').slice(-16))) continue;
@@ -928,9 +933,11 @@
     });
     Object.keys(out).forEach(id => {
       const b = bible.byId[id];
-      let vs = 0; Object.values(out[id]).forEach(x => { vs += Object.keys(x).length; });
-      report.books[id] = { chapters: Object.keys(out[id]).length, expectedChapters: b.chapters, verses: vs, expectedVerses: b.vc.reduce((x, y) => x + y, 0) };
+      const chs = Object.keys(out[id]).filter(k => +k > 0);
+      let vs = 0; chs.forEach(k => { vs += Object.keys(out[id][k]).length; });
+      report.books[id] = { chapters: chs.length, expectedChapters: b.chapters, verses: vs, expectedVerses: b.vc.reduce((x, y) => x + y, 0) };
     });
+    Object.entries(pro).forEach(([id, ps]) => { if (out[id]) out[id][0] = { p: ps }; }); // chapter "0": text before chapter 1
     return { text: out, report };
   };
 

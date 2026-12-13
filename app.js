@@ -112,11 +112,21 @@
     return d.ch[A.bible.slotChap[s] - 1].v[A.bible.slotIdx[s]];
   };
   A.slotPlain = async s => TL.plain(await A.slotMarkup(s));
-  // Plain text of every slot in a list of runs (loads books as needed)
-  A.runsVerses = async function (runs) {
+  // the imported RSV-2CE chapter the reader shows for a slot, when that text is switched on and has it
+  const ignChapter = async s => { const bk = A.bible.books[A.bible.slotBook[s]]; if (!A.useIgn || !A.useIgn(bk.id)) return null; const ig = await A.ignBook(bk.id); return (ig && ig[A.bible.slotChap[s]]) || null; };
+  // a verse as the reader shows it (RSV-2CE when it's on and has the verse)
+  A.slotText = async function (s) {
+    const ch = await ignChapter(s); const t = ch && ch[A.bible.firstVerseNum(s)];
+    return t && t !== '\u0003' ? TL.ignPlain(t) : A.slotPlain(s);
+  };
+  // Plain text of every slot in a list of runs (loads books as needed). opt.reader: the text as the reader
+  // shows it, leaving out verses the imported edition doesn't have
+  A.runsVerses = async function (runs, opt = {}) {
     const out = [];
     for (const [a, b] of runs) {
       for (let s = a; s <= b; s++) {
+        const ch = opt.reader ? await ignChapter(s) : null;
+        if (ch) { const t = ch[A.bible.firstVerseNum(s)]; if (t && t !== '\u0003') out.push({ slot: s, text: TL.ignPlain(t) }); continue; }
         const bk = A.bible.books[A.bible.slotBook[s]];
         const d = await A.bookText(bk.id);
         out.push({ slot: s, text: TL.plain(d.ch[A.bible.slotChap[s] - 1].v[A.bible.slotIdx[s]]) });
@@ -496,7 +506,7 @@
     const runs = A.dayRuns(d);
     const done = isReadDay(d);
     const first = runs[0][0];
-    const incipit = (await A.slotPlain(first)).replace(/^\[/, '');
+    const incipit = (await A.slotText(first)).replace(/^\[/, '');
     const inc = incipit.length > 150 ? incipit.slice(0, incipit.lastIndexOf(' ', 140)) + '…' : incipit;
     const streak = A.streak();
     const lvl = TL.levelFor(A.S.xp);

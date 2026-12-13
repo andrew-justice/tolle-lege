@@ -14,6 +14,9 @@
     return set;
   };
 
+  // an insight's tag, set before the paragraph where its passage begins
+  const insightTag = idx => { const p = A.study.passages[idx]; return `<button class="insight-tag" data-a="insight" data-i="${idx}"><b>Insight</b> — ${esc(p.t)}<span>${esc(p.i.length > 120 ? p.i.slice(0, p.i.lastIndexOf(' ', 115)) + '…' : p.i)}</span></button>`; };
+
   A.renderChapter = function (bk, data, c, opt = {}) {
     const ch = data.ch[c - 1];
     const base = A.bible.chStart[bk.index][c - 1];
@@ -52,7 +55,7 @@
       const raw = ch.v[si];
       const slot = base + si;
       const entries = br[si] || [];
-      if (insAt[si]) { closeP(); insAt[si].forEach(idx => { const p = A.study.passages[idx]; h += `<button class="insight-tag" data-a="insight" data-i="${idx}"><b>Insight</b> — ${esc(p.t)}<span>${esc(p.i.length > 120 ? p.i.slice(0, p.i.lastIndexOf(' ', 115)) + '…' : p.i)}</span></button>`; }); }
+      if (insAt[si]) { closeP(); insAt[si].forEach(idx => { h += insightTag(idx); }); }
       entries.filter(e => e[1] === 0).forEach(e => {
         if (HEADS[e[2]]) { closeP(); h += `<p class="${HEADS[e[2]]}">${fn(e[3] || '')}</p>`; }
         else openP(e[2]);
@@ -126,11 +129,34 @@
     });
     [...want].forEach(v => { if (joined[v]) want.add(joined[v]); }); // a passage starting inside a joined verse shows all of it
     const vs = [...want].sort((a, b) => a - b);
-    let h = `<div class="ch-title"><span class="n">${c}</span><span class="bk">${bk.id === 'PSA' ? 'Psalm' : esc(bk.name)} — Ignatius (RSV-2CE)</span></div>`;
+    const shown = vs.filter(v => !joined[v] && (chapterObj[v] != null || webNums.some(x => x[0] === v)));
+    const partial = shown.length > 0 && ((opt.fromV != null && opt.fromV > 1) || (opt.toV != null && opt.toV < webMax));
+    const rng = partial ? `verses ${shown[0]}–${upto[shown[shown.length - 1]] || shown[shown.length - 1]}` : '';
+    let h = bk.chapters === 1
+      ? `<div class="ch-title"><span class="nm">${esc(bk.name)}</span><span class="bk">${rng ? rng + ' — ' : ''}RSV-2CE</span></div>`
+      : `<div class="ch-title"><span class="n">${c}</span><span class="bk">${bk.id === 'PSA' ? 'Psalm' : esc(bk.name)}${rng ? ', ' + rng : ''} — RSV-2CE</span></div>`;
+    const atStart = c === 1 && (!shown.length || shown[0] <= 1);
+    if (atStart && opt.intro !== false) h += A.introCard(bk, null);
+    if (atStart && opt.pro && opt.pro.length) h += `<p class="head">The Prologue</p>${opt.pro.map(t => `<p class="m">${esc(t)}</p>`).join('')}<p class="head">The book</p>`;
+    // insights: before the paragraph that holds their passage's first verse
+    const insAt = {};
+    if (opt.insights !== false && shown.length) {
+      const starts = v => { const t = chapterObj[v]; return typeof t === 'string' && /^(¶|\u0002?\u0001)/.test(t); };
+      A.study.passages.forEach((p, idx) => {
+        if (p.r[0] < ca || p.r[0] > cb) return;
+        let v = A.bible.firstVerseNum(p.r[0]);
+        if (v < shown[0] || v > shown[shown.length - 1]) return;
+        if (joined[v]) v = joined[v];
+        while (v > shown[0] && !starts(v)) v--;
+        while (!shown.includes(v) && v < shown[shown.length - 1]) v++;
+        (insAt[v] = insAt[v] || []).push(idx);
+      });
+    }
     let open = false, firstP = true;
     const close = () => { if (open) h += '</p>'; open = false; };
     const openP = cls => { close(); h += `<p class="${cls}">`; open = true; };
     vs.forEach(v => {
+      if (insAt[v]) { close(); insAt[v].forEach(idx => { h += insightTag(idx); }); }
       const slot = A.bible.slotOf(bk.index, c, v);
       const cls = ['vs']; if (slot != null && cited.has(slot)) cls.push('c'); if (slot != null && A.S.hl[slot]) cls.push('h' + A.S.hl[slot]); if (slot != null && A.S.notes[slot]) cls.push('nt');
       if (joined[v]) return;
@@ -187,7 +213,7 @@
     let body;
     if (A.useIgn(bk.id)) {
       const ig = await A.ignBook(bk.id);
-      body = ig && ig[c] ? A.renderIgnChapter(bk, ig[c], c, { web: data }) : `<p class="faint small">This chapter wasn’t found in your imported Ignatius text; showing the World English Bible.</p>${A.renderChapter(bk, data, c)}`;
+      body = ig && ig[c] ? A.renderIgnChapter(bk, ig[c], c, { web: data, pro: ig[0] && ig[0].p }) : `<p class="faint small">This chapter wasn’t found in your imported Ignatius text; showing the World English Bible.</p>${A.renderChapter(bk, data, c)}`;
     } else body = A.renderChapter(bk, data, c);
     const [a, b] = A.bible.chapterSlots(bk.index, c);
     const longCites = A.S.settings.cccMarks ? [...new Set(A.ccc.cites.filter(x => x[1] <= b && x[2] >= a && (x[4] || x[2] - x[1] > 14)).map(x => x[0]))] : [];
@@ -237,7 +263,7 @@
           const data = await A.bookText(bk.id);
           if (A.useIgn(bk.id)) {
             const ig = await A.ignBook(bk.id);
-            if (ig && ig[c]) h += `<div class="chapter scripture">${A.renderIgnChapter(bk, ig[c], c, { fromV: A.bible.firstVerseNum(x), toV: A.bible.lastVerseNum(e), web: data })}</div>`;
+            if (ig && ig[c]) h += `<div class="chapter scripture">${A.renderIgnChapter(bk, ig[c], c, { fromV: A.bible.firstVerseNum(x), toV: A.bible.lastVerseNum(e), web: data, pro: ig[0] && ig[0].p })}</div>`;
             else h += `<div class="chapter scripture">${A.renderChapter(bk, data, c, { from: x - ca, to: e - ca })}</div>`;
           } else h += `<div class="chapter scripture">${A.renderChapter(bk, data, c, { from: x - ca, to: e - ca })}</div>`;
           x = e + 1;
@@ -406,7 +432,7 @@
       qs.push({ kind: 'ccc', q: `The Catechism cites ${A.ref(c[1], c[2])} in its teaching on…`, answer: right, options: TL.shuffle([right, ...others], rnd), ref: `Catechism ¶ ${c[0]}`, explain: path.sum || '', p: c[0] });
       break;
     }
-    const verses = await A.runsVerses(runs);
+    const verses = await A.runsVerses(runs, { reader: true }); // quotes match the text being read
     const refFn = s => A.ref(s);
     if (qs.length < 3) { const sp = TL.speakerQuestion(verses, new Set(A.study.speakers), rnd, refFn); if (sp) qs.push(sp); }
     while (qs.length < 3) { const b = TL.blankQuestion(verses, rnd, refFn); if (!b || qs.some(x => x.quote === b.quote)) break; qs.push(b); }

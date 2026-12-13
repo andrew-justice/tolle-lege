@@ -415,7 +415,7 @@
   async function bookPage(box, id) {
     const bk = A.bible.byId[id]; if (!bk) return booksList(box);
     const b = A.study.books[id];
-    const keyText = b.k ? await A.slotPlain(b.k[0]) : '';
+    const keyText = b.k ? await A.slotText(b.k[0]) : '';
     // most-cited verses
     const counts = {};
     A.ccc.cites.forEach(c => { if (c[4] || c[1] < bk.firstSlot || c[1] > bk.lastSlot || c[2] - c[1] > 6) return; for (let s = c[1]; s <= c[2]; s++) { counts[s] = counts[s] || new Set(); counts[s].add(c[0]); } });
