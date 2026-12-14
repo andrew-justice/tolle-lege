@@ -221,6 +221,7 @@
     const prev = c > 1 ? `#/read/${bk.id}/${c - 1}` : bk.index > 0 ? `#/read/${A.bible.books[bk.index - 1].id}/${A.bible.books[bk.index - 1].chapters}` : null;
     const next = c < bk.chapters ? `#/read/${bk.id}/${c + 1}` : bk.index < 72 ? `#/read/${A.bible.books[bk.index + 1].id}/1` : null;
     view.innerHTML = `<div class="reader fadein"><div class="chapter scripture">${body}</div>
+      ${A.fathersLink(bk, c)}
       ${longCites.length ? `<p class="ch-cites">The Catechism cites this whole passage in ${longCites.slice(0, 8).map(p => `<button class="linkish" data-a="ccc-open" data-p="${p}">¶ ${p}</button>`).join(', ')}.</p>` : ''}
       <div class="ch-foot">
         ${prev ? `<a class="icon-btn" href="${prev}" aria-label="Previous chapter">${A.I.prev}</a>` : '<span></span>'}
@@ -266,6 +267,7 @@
             if (ig && ig[c]) h += `<div class="chapter scripture">${A.renderIgnChapter(bk, ig[c], c, { fromV: A.bible.firstVerseNum(x), toV: A.bible.lastVerseNum(e), web: data, pro: ig[0] && ig[0].p })}</div>`;
             else h += `<div class="chapter scripture">${A.renderChapter(bk, data, c, { from: x - ca, to: e - ca })}</div>`;
           } else h += `<div class="chapter scripture">${A.renderChapter(bk, data, c, { from: x - ca, to: e - ca })}</div>`;
+          h += A.fathersLink(bk, c, A.bible.firstVerseNum(x), A.bible.lastVerseNum(e), x === ca && e === cb);
           x = e + 1;
         }
       }
@@ -365,9 +367,11 @@
         ${igCompare ? `<button data-a="v-compare" data-s="${s}">${A.I.compare}Compare</button>` : `<button data-a="v-share" data-s="${s}">${A.I.share}Share</button>`}
       </div>
       ${A.S.notes[s] ? `<div class="block"><p class="meta">Your note</p><p style="color:var(--ink);white-space:pre-wrap">${esc(A.S.notes[s])}</p></div>` : ''}
-      ${cites.length ? `<p class="small muted" style="margin:12px 0 0">Cited in the Catechism</p><div class="chips">${[...new Set(cites.map(c => c[0]))].map(p => `<button class="chip out" data-a="ccc-open" data-p="${p}">¶ ${p}</button>`).join('')}</div>` : ''}`,
+      ${cites.length ? `<p class="small muted" style="margin:12px 0 0">Cited in the Catechism</p><div class="chips">${[...new Set(cites.map(c => c[0]))].map(p => `<button class="chip out" data-a="ccc-open" data-p="${p}">¶ ${p}</button>`).join('')}</div>` : ''}
+      <div id="fv-mini" data-s="${s}"></div>`,
       { onClose: () => $$('.vs.sel').forEach(x => x.classList.remove('sel')) });
     A.verseText = text;
+    fathersOnVerse(s, ignV ? +ignV : null);
   }
   A.actions.hl = el => {
     const s = +el.dataset.s, c = +el.dataset.c;
@@ -410,6 +414,154 @@
     const p = A.study.passages[+el.dataset.i];
     A.openSheet(`<p class="para-num">${esc(A.ref(p.r[0], p.r[1]))}</p><h2>${esc(p.t)}</h2><p class="serif" style="font-size:18px;line-height:1.55">${esc(p.i)}</p>
       ${(() => { const ps = [...new Set(A.cccFor(p.r[0], p.r[1]).map(c => c[0]))].slice(0, 8); return ps.length ? `<p class="small muted" style="margin:14px 0 0">The Catechism cites this passage in</p><div class="chips">${ps.map(x => `<button class="chip out" data-a="ccc-open" data-p="${x}">¶ ${x}</button>`).join('')}</div>` : ''; })()}`);
+  };
+
+  /* =====================================================================
+     CHURCH FATHERS — what they wrote on each chapter, loaded a chapter at a time and kept for offline
+     ===================================================================== */
+  const QUILL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 3.5c-6.6.8-11.5 5.7-13.3 12.8L6 20l3.7-1.3C16.4 16.8 19.9 11 20 3.5Z"/><path d="M6.9 17.1 13.2 11"/></svg>';
+  const fathersMem = {};
+  A.fathersInfo = (id, c) => { const I = A.fathersIndex; return (I && I.c[id] && I.c[id][c - 1]) || null; }; // [passages, voices, top voices…]
+  A.fathersChapter = async function (id, c) {
+    const k = `${id}/${c}`;
+    if (fathersMem[k]) return fathersMem[k];
+    const r = await fetch(`data/fathers/${k}.json`);
+    if (!r.ok) throw new Error(String(r.status));
+    return (fathersMem[k] = await r.json());
+  };
+  const voices = info => { const names = info.slice(2).map(i => A.fathersIndex.a[i]); const more = info[1] - names.length; return names.join(', ') + (more > 0 ? ` and ${more} more` : ''); };
+  const chapName = (bk, c) => (bk.chapters > 1 ? `${bk.id === 'PSA' ? 'Psalm' : bk.name} ${c}` : bk.name);
+  const paras = t => t.split('\n').map(x => `<p>${esc(x)}</p>`).join('');
+  const snip = (t, n) => { if (t.length <= n) return t; const cut = t.slice(0, n); const m = cut.match(/^[\s\S]*[.!?;][”"’)]?(?=\s)/); return (m && m[0].length > n * 0.5 ? m[0] : cut.slice(0, cut.lastIndexOf(' ')).replace(/[,;:]$/, '')) + ' …'; };
+  // "Verse 3", "Verses 6–7", or "Verses 1:26–2:3" for a passage running into the next chapter
+  const verseLabel = (c, r) => (r[7] ? `Verses ${c}:${r[0]}–${r[7][0]}:${r[7][1]}` : r[0] === r[1] ? `Verse ${r[0]}` : `Verses ${r[0]}–${r[1]}`);
+  const workLabel = (w, r) => (w[2] === 2 ? `From the Catena Aurea of Thomas Aquinas${r[6] ? ` (${r[6]})` : ''}` : w[0] + (w[2] === 1 ? ' · machine translation' : ''));
+
+  A.fathersLink = function (bk, c, from, to, whole = true) {
+    const info = A.fathersInfo(bk.id, c); if (!info) return '';
+    return `<button class="fathers-link" data-a="fathers" data-b="${bk.id}" data-c="${c}"${!whole && from ? ` data-from="${from}" data-to="${to}"` : ''}>${QUILL}<span class="grow"><span class="t">The Church Fathers on ${esc(chapName(bk, c))}</span><span class="s">${esc(voices(info))} · ${info[0]} passage${info[0] > 1 ? 's' : ''}</span></span></button>`;
+  };
+
+  let fvRows = [];
+  A.openFathers = async function (id, c, from, to) {
+    const bk = A.bible.byId[id]; if (!bk) return;
+    A.openSheet(`<p class="para-num">${esc(chapName(bk, c))}</p><h2>The Church Fathers</h2><div class="spin"></div>`);
+    let d;
+    try { d = await A.fathersChapter(id, c); } catch (e) {
+      const sp = $('#sheet .spin');
+      if (sp) sp.outerHTML = `<p class="muted">${navigator.onLine === false ? 'This chapter’s commentary isn’t saved on this phone yet. Open it once while you’re online and it stays available offline, or save all of it in Settings.' : 'The commentary for this chapter didn’t load. Try again in a moment.'}</p>`;
+      return;
+    }
+    const sh = $('#sheet'); if (!sh || sh.hidden) return;
+    const all = d.e, rows = all.filter(r => from == null || (r[1] >= from && r[0] <= to));
+    fvRows = rows.map(r => ({ r, a: d.a[r[2]], w: d.w[r[3]] }));
+    const names = [...new Set(fvRows.map(x => x.a[0]))];
+    const scope = from == null ? '' : from === to ? `:${from}` : `:${from}–${to}`;
+    let last = '', h = '';
+    fvRows.forEach(({ r, a, w }, i) => {
+      const lab = verseLabel(c, r);
+      if (lab !== last) { h += `<button class="fv-ref" data-a="fv-go" data-b="${id}" data-c="${c}" data-v="${r[0]}">${esc(lab)}</button>`; last = lab; }
+      const short = r[4].length > 520 ? snip(r[4], 460) : null;
+      h += `<article class="fv"><div class="fv-text" id="fvt${i}">${paras(short || r[4])}</div>
+        ${short ? `<button class="linkish fv-more" data-a="fv-more" data-i="${i}">Read more</button>` : ''}
+        <p class="fv-who"><b>${esc(a[0])}</b>${a[1] ? ` <span>${esc(a[1])}</span>` : ''}${a[2] ? ' <span class="dr">Doctor of the Church</span>' : ''}</p>
+        <p class="fv-src">${esc(workLabel(w, r))}${w[1] ? ` · <a href="${esc(w[1])}" target="_blank" rel="noopener">${r[5] ? 'Continue reading' : 'Source'}</a>` : ''}</p></article>`;
+    });
+    sh.querySelector('.para-num').textContent = chapName(bk, c) + scope;
+    const info = A.fathersInfo(id, c);
+    const who = from == null && info ? voices(info) : names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
+    sh.querySelector('.spin').outerHTML = `<p class="muted small" style="margin-top:0">${rows.length} passage${rows.length === 1 ? '' : 's'} from ${esc(who)}.</p>
+      <div class="fv-list">${h || '<p class="muted">Nothing on these verses. The whole chapter has more.</p>'}</div>
+      ${from != null && rows.length < all.length ? `<button class="btn small ghost" data-a="fathers" data-b="${id}" data-c="${c}" style="margin-top:14px">All ${all.length} on ${esc(chapName(bk, c))}</button>` : ''}
+      <p class="faint small fv-foot">Passages from the Fathers and Doctors of the Church in public-domain translations: the Ante-Nicene and Nicene and Post-Nicene Fathers series, Newman’s translation of the Catena Aurea (1841–45), and newer translations released into the public domain. Gathered verse by verse by the <a href="https://historicalchristian.faith" target="_blank" rel="noopener">Historical Christian Faith</a> project.</p>`;
+  };
+  A.actions.fathers = el => A.openFathers(el.dataset.b, +el.dataset.c, el.dataset.from ? +el.dataset.from : null, el.dataset.to ? +el.dataset.to : null);
+  A.actions['fv-more'] = el => {
+    const i = +el.dataset.i, x = fvRows[i], box = $(`#fvt${i}`); if (!x || !box) return;
+    const open = el.dataset.open === '1';
+    box.innerHTML = paras(open ? snip(x.r[4], 460) : x.r[4]);
+    el.dataset.open = open ? '0' : '1'; el.textContent = open ? 'Read more' : 'Show less';
+  };
+  A.actions['fv-go'] = el => { A.closeSheet(); A.go(`#/read/${el.dataset.b}/${el.dataset.c}/${el.dataset.v}`); };
+
+  // in a verse's sheet: who wrote on this verse
+  async function fathersOnVerse(s, vIgn) {
+    const bk = A.bible.books[A.bible.slotBook[s]], c = A.bible.slotChap[s];
+    if (!A.fathersInfo(bk.id, c)) return;
+    const v1 = vIgn || A.bible.firstVerseNum(s), v2 = vIgn || A.bible.lastVerseNum(s);
+    let d; try { d = await A.fathersChapter(bk.id, c); } catch (e) { return; }
+    const box = $('#fv-mini'); if (!box || +box.dataset.s !== s) return;
+    const rows = d.e.filter(r => r[0] <= v2 && r[1] >= v1);
+    if (!rows.length) return;
+    const names = [...new Set(rows.map(r => d.a[r[2]][0]))];
+    box.innerHTML = `<button class="fathers-mini" data-a="fathers" data-b="${bk.id}" data-c="${c}" data-from="${v1}" data-to="${v2}"><span class="small muted">The Church Fathers on this verse</span>
+      <span class="q">“${esc(snip(rows[0][4], 150))}”</span><span class="small"><b>${esc(names.slice(0, 2).join(', '))}</b>${names.length > 2 ? ` and ${names.length - 2} more` : ''} · ${rows.length} passage${rows.length > 1 ? 's' : ''}</span></button>`;
+  }
+
+  // Today: one passage on the day's reading, preferring a Doctor of the Church and a readable length
+  A.fathersToday = async function (d, runs) {
+    if (!A.fathersIndex) return '';
+    const chs = [];
+    runs.forEach(([a, b]) => { for (let s = a; s <= b;) { const bi = A.bible.slotBook[s], c = A.bible.slotChap[s]; const [ca, cb] = A.bible.chapterSlots(bi, c); chs.push({ bk: A.bible.books[bi], c, from: A.bible.firstVerseNum(Math.max(a, ca)), to: A.bible.lastVerseNum(Math.min(b, cb)) }); s = cb + 1; } });
+    const rnd = TL.rng((A.S.plan ? A.S.plan.id : 1) * 13 + d * 101 + 7);
+    const cand = [];
+    for (const x of chs.filter(x => A.fathersInfo(x.bk.id, x.c)).slice(0, 3)) {
+      let dd; try { dd = await A.fathersChapter(x.bk.id, x.c); } catch (e) { continue; }
+      dd.e.forEach(r => {
+        if (r[1] < x.from || r[0] > x.to) return;
+        const len = r[4].length;
+        cand.push({ sc: (dd.a[r[2]][2] ? 2 : 0) + (len >= 220 && len <= 760 ? 2 : len < 220 ? 0 : 1) - (dd.w[r[3]][2] === 1 ? 3 : 0) + rnd() * 1.5, r, dd, x });
+      });
+    }
+    if (!cand.length) return '';
+    cand.sort((p, q) => q.sc - p.sc);
+    const { r, dd, x } = cand[0];
+    const a = dd.a[r[2]], w = dd.w[r[3]];
+    return `<section class="sec"><header><h2>From the Fathers</h2><button data-a="fathers" data-b="${x.bk.id}" data-c="${x.c}" data-from="${x.from}" data-to="${x.to}">More</button></header>
+      <div class="block"><p class="meta">${esc(chapName(x.bk, x.c))}${x.bk.chapters > 1 ? ':' : ' '}${r[0]}${r[1] > r[0] ? `–${r[1]}` : ''} · ${esc(a[0])}</p>
+      <div class="fv-text">${paras(r[4].length > 760 ? snip(r[4], 700) : r[4])}</div><p class="faint small" style="margin-top:8px">${esc(workLabel(w, r))}</p></div></section>`;
+  };
+
+  // keep the coming days' commentary on the phone, so it reads offline
+  A.prefetchFathers = async function (d0, days) {
+    if (navigator.onLine === false || !A.S.plan || !A.fathersIndex) return;
+    const seen = new Set();
+    for (let d = Math.max(0, d0); d < Math.min(A.S.plan.readings.length, d0 + days); d++) {
+      for (const [a, b] of A.dayRuns(d)) {
+        for (let s = a; s <= b;) {
+          const bi = A.bible.slotBook[s], c = A.bible.slotChap[s], id = A.bible.books[bi].id;
+          if (!seen.has(`${id}/${c}`) && A.fathersInfo(id, c)) { seen.add(`${id}/${c}`); try { await A.fathersChapter(id, c); } catch (e) { return; } }
+          s = A.bible.chapterSlots(bi, c)[1] + 1;
+        }
+      }
+    }
+  };
+  A.fathersFiles = () => Object.entries((A.fathersIndex || { c: {} }).c).flatMap(([id, cs]) => cs.map((x, i) => (x ? `data/fathers/${id}/${i + 1}.json` : null)).filter(Boolean));
+  // the service worker keeps the chapters in a cache of their own (tl-fathers-…)
+  const fathersCache = async () => { if (!('caches' in window)) return null; const key = (await caches.keys()).find(k => k.startsWith('tl-fathers')); return key ? caches.open(key) : null; };
+  A.fathersSaved = async function () {
+    const c = await fathersCache(); if (!c) return 0;
+    return (await c.keys()).filter(r => /\/data\/fathers\/[^/]+\/\d+\.json$/.test(new URL(r.url).pathname)).length;
+  };
+  A.fathersSaveAll = async function (onProgress) {
+    const files = A.fathersFiles(), cache = await fathersCache();
+    let i = 0, done = 0, failed = 0;
+    const worker = async () => {
+      while (i < files.length) {
+        const u = files[i++];
+        try {
+          if (!cache || !(await cache.match(u))) {
+            const r = await fetch(u, { cache: 'no-cache' });
+            if (!r.ok) throw new Error(String(r.status));
+            if (cache) await cache.put(u, r); else await r.arrayBuffer();
+          }
+          done++;
+        } catch (e) { failed++; }
+        if (onProgress) onProgress(done, files.length, failed);
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    return { done, failed, total: files.length };
   };
 
   /* =====================================================================

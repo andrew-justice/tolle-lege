@@ -51,7 +51,7 @@ window.tlRepair = function (onError) {
   })).then(function (list) {
     if (!window.caches) return;
     return caches.keys().then(function (keys) {
-      return Promise.all(keys.filter(function (k) { return k.indexOf('tl-') === 0 && k.indexOf('tl-books') !== 0; }).map(function (k) {
+      return Promise.all(keys.filter(function (k) { return /^tl-\d/.test(k); }).map(function (k) {
         return caches.open(k).then(function (c) { return Promise.all(list.map(function (x) { return c.put(x[0], x[1].clone()); })); });
       }));
     });

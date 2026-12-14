@@ -1,6 +1,7 @@
 /* Tolle Lege service worker: keeps the whole app and all 73 books available offline. */
-const VERSION = 'tl-2026-12-13-h';
+const VERSION = 'tl-2026-12-13-i';
 const BOOKS_CACHE = 'tl-books-2026-12'; // the Bible text; renamed only when data/text changes, so app updates don't download it again
+const FATHERS_CACHE = 'tl-fathers-2026-12'; // the Church Fathers, kept a chapter at a time as they're read; renamed only when data/fathers changes
 const CORE = ["./", "index.html", "app.css", "core.js", "app.js", "reader.js", "views.js", "manifest.webmanifest", "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/icon-512.png", "data/core.json", "data/study.json", "data/ccc.json", "lib/fflate.min.js"];
 const BOOKS = ["GEN", "EXO", "LEV", "NUM", "DEU", "JOS", "JDG", "RUT", "1SA", "2SA", "1KI", "2KI", "1CH", "2CH", "EZR", "NEH", "TOB", "JDT", "EST", "1MA", "2MA", "JOB", "PSA", "PRO", "ECC", "SNG", "WIS", "SIR", "ISA", "JER", "LAM", "BAR", "EZK", "DAN", "HOS", "JOL", "AMO", "OBA", "JON", "MIC", "NAM", "HAB", "ZEP", "HAG", "ZEC", "MAL", "MAT", "MRK", "LUK", "JHN", "ACT", "ROM", "1CO", "2CO", "GAL", "EPH", "PHP", "COL", "1TH", "2TH", "1TI", "2TI", "TIT", "PHM", "HEB", "JAS", "1PE", "2PE", "1JN", "2JN", "3JN", "JUD", "REV"].map(id => `data/text/${id}.json`);
 const MATCH = { ignoreSearch: true, ignoreVary: true };
@@ -34,13 +35,15 @@ self.addEventListener('install', event => {
     await Promise.all(copies.map(([u, res]) => cache.put(u, res)));
     const books = await caches.open(BOOKS_CACHE);
     await Promise.allSettled(BOOKS.map(async u => { if (!(await books.match(u, MATCH))) await books.put(u, await freshCopy(u)); }));
+    const fathers = await caches.open(FATHERS_CACHE); // which chapters have commentary; the chapters themselves come when first read
+    await Promise.allSettled(['data/fathers/index.json'].map(async u => fathers.put(u, await freshCopy(u))));
     await self.skipWaiting();
   })());
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) if (key !== VERSION && key !== BOOKS_CACHE) await caches.delete(key);
+    for (const key of await caches.keys()) if (key !== VERSION && key !== BOOKS_CACHE && key !== FATHERS_CACHE) await caches.delete(key);
     await self.clients.claim();
   })());
 });
@@ -50,7 +53,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
   event.respondWith((async () => {
-    const cache = await caches.open(url.pathname.includes('/data/text/') ? BOOKS_CACHE : VERSION);
+    const cache = await caches.open(url.pathname.includes('/data/text/') ? BOOKS_CACHE : url.pathname.includes('/data/fathers/') ? FATHERS_CACHE : VERSION);
     // the page asks for a fresh copy (cache: 'reload') when it repairs itself; otherwise the saved copy comes first
     const fresh = req.cache === 'reload' || req.cache === 'no-cache' || req.cache === 'no-store';
     if (!fresh) { const hit = await cache.match(req, MATCH); if (hit) return hit; }

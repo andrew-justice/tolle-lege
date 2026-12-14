@@ -51,6 +51,8 @@
   const defaults = () => ({
     v: 1, plan: null, done: {}, read: '', readDays: {}, xp: 0, badges: {}, quiz: { a: 0, c: 0, run: 0, best: 0, days: {} },
     notes: {}, hl: {}, marks: [], last: null, archive: [], stats: { ccc: 0, maps: {} }, tips: {},
+    // the Catechism alongside the plan: pos = the last paragraph read, in order; plan = the schedule; days = paragraphs read per date
+    ccc: { on: false, pos: 0, plan: null, days: {} },
     settings: { theme: 'auto', dayTheme: 'missal', nightTheme: 'compline', accent: 'season', fs: 19, red: false, vnums: true, notes: true, cccMarks: true, trans: 'web', grUrl: '', grPages: 0, wpm: 220 },
   });
   function load() {
@@ -60,7 +62,7 @@
       const d = defaults();
       const st = Object.assign(d.settings, s.settings || {});
       if (st.theme === 'light') st.theme = 'missal'; else if (st.theme === 'dark') st.theme = 'compline'; // earlier versions
-      return Object.assign(d, s, { settings: st, quiz: Object.assign(d.quiz, s.quiz || {}), stats: Object.assign(d.stats, s.stats || {}) });
+      return Object.assign(d, s, { settings: st, quiz: Object.assign(d.quiz, s.quiz || {}), stats: Object.assign(d.stats, s.stats || {}), ccc: Object.assign(d.ccc, s.ccc || {}) });
     } catch (e) { return defaults(); }
   }
   A.S = load();
@@ -68,7 +70,7 @@
     A.saveBits();
     try { localStorage.setItem(STORE, JSON.stringify(A.S)); } catch (e) { A.toast('Storage is full — export a backup in Settings.'); }
   };
-  A.replaceState = function (obj) { A.S = Object.assign(defaults(), obj); A.loadBits(); A.save(); };
+  A.replaceState = function (obj) { const d = defaults(); A.S = Object.assign(d, obj, { ccc: Object.assign(d.ccc, obj.ccc || {}) }); A.loadBits(); if (A.S.ccc.on && !A.S.ccc.plan) A.cccResched(); A.save(); };
 
   // read-verse bitset
   let bits = null;
@@ -200,6 +202,7 @@
     const readings = p.readings.map(day => day.map(([ti, i, j]) => [ti, ...TL.segRuns(p.tracks[ti], i, j).flat()]));
     A.S.plan = { id: Date.now() % 1e9, order, days, start: startISO, readings, trackNames: TL.ORDERS[order].tracks.map(t => t.name), created: todayISO() };
     A.S.done = {};
+    A.cccResched();
     A.save();
   };
   // Spread all unfinished readings over the remaining (not yet done) days from today to the end date
@@ -218,6 +221,7 @@
       parts.forEach((p, ti) => { if (p[k]) segs.push([ti, ...TL.segRuns(remaining[ti], p[k][0], p[k][1]).flat()]); });
       P.readings[d] = segs;
     });
+    A.cccResched();
     A.save();
     return true;
   };
@@ -233,13 +237,67 @@
     const nd = {};
     Object.entries(A.S.done).forEach(([d, v]) => { d = +d; nd[d >= T ? d + missed.length : d] = v; });
     A.S.done = nd;
+    A.cccResched();
     A.save();
     return true;
   };
 
+  /* ---------------- the Catechism alongside the plan ---------------- */
+  // (Re)spread the unread paragraphs over the plan's remaining days, from today
+  A.cccResched = function () {
+    const C = A.S.ccc, P = A.S.plan;
+    if (!C || !C.on || !P || !A.ccc) return;
+    const T = clamp(A.planIndex(), 0, P.readings.length - 1);
+    const n = P.readings.length - T, p0 = C.pos + 1;
+    C.plan = { d0: T, p0, n, ends: TL.cccSchedule(A.ccc.toc, p0, n), at: todayISO() };
+  };
+  // the last paragraph to have read by the end of plan day d
+  A.cccTarget = function (d) {
+    const C = A.S.ccc, pl = C.plan;
+    if (!C.on || !pl) return null;
+    const k = d - pl.d0;
+    if (k < 0) return pl.p0 - 1;
+    if (k >= pl.ends.length) return TL.CCC_TOTAL;
+    return pl.ends[k];
+  };
+  // what's left to read through day d: [from, to], or null when caught up
+  A.cccPortion = function (d) {
+    const to = A.cccTarget(d); if (to == null) return null;
+    const from = A.S.ccc.pos + 1;
+    return from <= to ? [from, to] : null;
+  };
+  // the portion scheduled for day d itself (for days already read, or ahead)
+  A.cccDayRange = function (d) {
+    const pl = A.S.ccc.plan; if (!pl) return null;
+    const to = A.cccTarget(d), from = d - pl.d0 <= 0 ? pl.p0 : A.cccTarget(d - 1) + 1;
+    return from <= to ? [from, to] : null;
+  };
+  A.cccEnable = function (on) {
+    const C = A.S.ccc; C.on = !!on;
+    if (on) A.cccResched();
+    A.save();
+  };
+  A.cccMarkRead = function (to) {
+    const C = A.S.ccc; const n = to - C.pos;
+    if (n <= 0) return 0;
+    C.pos = Math.min(TL.CCC_TOTAL, to);
+    const t = todayISO(); C.days[t] = (C.days[t] || 0) + n;
+    A.S.xp += n;
+    A.save();
+    return n;
+  };
+  // headings that a paragraph range falls under, largest division first
+  A.cccHeads = function (a, b) {
+    const pick = l => A.ccc.toc.filter(t => t[0] === l && t[2] <= b && t[3] >= a);
+    const out = [];
+    [1, 2, 3, 4].forEach(l => pick(l).forEach(t => { if (!out.includes(t)) out.push(t); }));
+    return out;
+  };
+  A.cccWords = n => n * 80; // the Catechism averages about 80 words a paragraph
+
   /* ---------------- gamification ---------------- */
   TL.LEVELS = [[0, 'Seeker'], [150, 'Listener'], [400, 'Pilgrim'], [800, 'Lector'], [1400, 'Disciple'], [2200, 'Scribe'], [3200, 'Psalmist'], [4500, 'Steward'], [6000, 'Sage'], [8000, 'Witness'], [10500, 'Herald'], [13500, 'Elder'], [17000, 'Pillar']];
-  A.streak = () => TL.streak(Object.keys(A.S.readDays), new Date());
+  A.streak = () => TL.streak([...Object.keys(A.S.readDays), ...Object.keys(A.S.ccc.days)], new Date()); // Bible or Catechism reading keeps it
   const ids = s => s.split(' ');
   const BOOKSETS = {
     torah: ids('GEN EXO LEV NUM DEU'), history: ids('JOS JDG RUT 1SA 2SA 1KI 2KI 1CH 2CH EZR NEH TOB JDT EST 1MA 2MA'),
@@ -280,6 +338,10 @@
     { id: 'bereans', mark: '10', name: 'Bereans', d: 'Ten quiz answers right in a row (Acts 17:11).', test: () => A.S.quiz.best >= 10 },
     { id: 'scribe', mark: 'C', name: 'Scribe of the Kingdom', d: 'A hundred correct quiz answers (Matthew 13:52).', test: () => A.S.quiz.c >= 100 },
     { id: 'catechist', mark: '¶', name: 'Faith Seeking Understanding', d: 'Open twenty-five Catechism paragraphs.', test: () => A.S.stats.ccc >= 25 },
+    { id: 'ccc1', mark: 'C1', name: 'I Believe', d: 'Read Part One of the Catechism, the Profession of Faith (¶ 26–1065).', test: () => A.S.ccc.pos >= 1065 },
+    { id: 'ccc2', mark: 'C2', name: 'The Christian Mystery', d: 'Read Part Two, the Celebration of the Christian Mystery (¶ 1066–1690).', test: () => A.S.ccc.pos >= 1690 },
+    { id: 'ccc3', mark: 'C3', name: 'Life in Christ', d: 'Read Part Three, Life in Christ (¶ 1691–2557).', test: () => A.S.ccc.pos >= 2557 },
+    { id: 'cccall', mark: 'CCC', name: 'Fidei Depositum', d: 'Read the whole Catechism, all 2,865 paragraphs, ending with Part Four on prayer.', test: () => A.S.ccc.pos >= 2865 },
     { id: 'pilgrim', mark: '✧', name: 'Pilgrim', d: 'Explore all five maps.', test: () => Object.keys(A.S.stats.maps).length >= 5 },
   ];
   A.checkBadges = function (extra = {}) {
@@ -342,6 +404,7 @@
     clearTimeout(A._tt); A._tt = setTimeout(() => t.classList.remove('on'), ms);
   };
   A.openSheet = function (html, opts = {}) {
+    clearTimeout(A._sheetT); // a sheet closed a moment ago mustn't hide this one when its timer fires
     const sh = $('#sheet'), sc = $('#scrim');
     sh.innerHTML = `<div class="grab"></div><button class="icon-btn close" data-a="close-sheet" aria-label="Close">${A.I.close}</button>${html}`;
     sh.hidden = false; sc.hidden = false;
@@ -353,7 +416,8 @@
   A.closeSheet = function () {
     const sh = $('#sheet'), sc = $('#scrim');
     sh.classList.remove('on'); sc.classList.remove('on');
-    setTimeout(() => { sh.hidden = true; sc.hidden = true; }, 280);
+    clearTimeout(A._sheetT);
+    A._sheetT = setTimeout(() => { sh.hidden = true; sc.hidden = true; }, 280);
     if (A.sheetOnClose) { const f = A.sheetOnClose; A.sheetOnClose = null; f(); }
   };
   A.setTop = function (html) { $('#top').innerHTML = html; };
@@ -438,7 +502,7 @@
     if (!A.views[name]) name = 'today';
     if (name === 'today' && !A.S.plan) name = 'start';
     if (typeof A.views[name] !== 'function') return window.tlFail ? tlFail([name === 'today' ? 'app.js' : 'views.js']) : undefined; // a script didn't run
-    const tabFor = { today: 'today', read: 'read', journey: 'journey', explore: 'explore', settings: 'today' };
+    const tabFor = { today: 'today', read: 'read', journey: 'journey', explore: 'explore', settings: 'today', ccc: 'today' };
     $$('#tabs a').forEach(a => a.setAttribute('aria-current', a.dataset.tab === tabFor[name] ? 'page' : 'false'));
     const chrome = name !== 'start';
     $('#tabs').hidden = !chrome; $('#top').hidden = !chrome;
@@ -478,10 +542,17 @@
       ${path.sub ? `<p class="muted small" style="margin:0">${esc(A.cleanTitle(path.sub[1]))}</p>` : ''}
       ${path.sum ? `<p class="muted">${esc(path.sum)}</p>` : ''}
       ${path.part ? `<p class="faint small">${esc(A.cleanTitle(path.part[1]))}</p>` : ''}
+      <div id="ccc-own"></div>
       ${refs ? `<p class="small muted" style="margin:14px 0 0">Scripture cited in this paragraph</p><div class="chips">${refs}</div>` : ''}
-      <div style="margin-top:18px"><button class="btn block" data-a="open-link" data-ccc="1" data-href="${esc(A.cccLink(p))}">Read paragraph ${p} ${A.I.ext.replace('<svg', '<svg width="18" height="18"')}</button></div>
-      <p class="faint small" style="margin-top:10px">Opens the Catechism text on scborromeo.org (internet needed). The Catechism is © Libreria Editrice Vaticana; this app stores only paragraph numbers and headings.</p>`);
+      <div style="margin-top:18px"><button class="btn block ${A.S.cccText ? 'ghost' : ''}" data-a="open-link" data-ccc="1" data-href="${esc(A.cccLink(p))}">Read paragraph ${p} online ${A.I.ext.replace('<svg', '<svg width="18" height="18"')}</button></div>
+      <p class="faint small" style="margin-top:10px">${A.S.cccText ? 'The text above is from the copy of the Catechism you imported, stored only on this phone. ' : 'Opens the Catechism text on scborromeo.org (internet needed). '}The Catechism is © Libreria Editrice Vaticana; this app itself stores only paragraph numbers and headings.</p>`);
+    if (A.S.cccText && A.cccParas) A.cccParas().then(T => {
+      const box = $('#ccc-own'); if (!box || !T || !T[p]) return;
+      box.innerHTML = `<div class="ccc-own serif">${A.cccParaHTML(p, T[p])}</div>`;
+    }).catch(() => {});
   };
+  // one imported Catechism paragraph: its number, then its text (line breaks are block quotations and lists)
+  A.cccParaHTML = (p, t) => String(t).split('\n').map((x, i) => `<p class="${i ? 'cont' : ''}">${i ? '' : `<span class="ccc-n">${p}</span> `}${esc(x)}</p>`).join('');
 
   /* =====================================================================
      TODAY
@@ -530,8 +601,10 @@
           <span class="check ${done ? 'on' : ''}">${A.I.check}</span>
           <span class="grow"><span class="t">${esc(A.segLabel(s))}</span>
           <span class="s">${segs.length > 1 ? esc(A.trackName(s.t)) + ' — ' : ''}${fmtMin(minutes(s.runs.reduce((w, [a, b]) => w + A.bible.wordsIn(a, b), 0)))}</span></span>${A.I.chev}</a>`).join('')}
+        ${cccRow(d)}
       </div></div>
       <div style="margin-top:18px">${done ? `<a class="btn block ghost" href="#/read/day/${d}">Read again</a>` : `<a class="btn block" href="#/read/day/${d}">${A.S.last && A.S.last.day === d ? 'Continue reading' : 'Begin today’s reading'}</a>`}</div>
+      ${isToday ? cccOffer() : ''}
       ${dayNav(d)}
       ${catchUp(st)}
       <div class="meters">
@@ -543,7 +616,29 @@
       <div id="ctx"><div class="spin"></div></div>
     </div>`;
     A.todayContext($('#ctx'), d, runs).catch(e => { $('#ctx').innerHTML = ''; console.error(e); });
+    if (A.prefetchFathers) setTimeout(() => A.prefetchFathers(d, 7), 2500); // this week's commentary, for reading offline
   };
+  // the Catechism row under the day's readings: what's left to read through this day, or the day's portion once read
+  function cccRow(d) {
+    const C = A.S.ccc;
+    if (!C.on || !C.plan) return '';
+    const left = A.cccPortion(d), rng = left || A.cccDayRange(d);
+    if (!rng) return '';
+    const heads = A.cccHeads(rng[0], rng[1]);
+    const sub = heads.length ? A.cleanTitle(heads[heads.length - 1][1]) : 'Catechism of the Catholic Church';
+    const n = rng[1] - rng[0] + 1;
+    return `<a href="#/ccc/${d}" class="ccc-row"><span class="check ${left ? '' : 'on'}">${A.I.check}</span>
+      <span class="grow"><span class="t">Catechism ¶ ${rng[0]}${n > 1 ? `–${rng[1]}` : ''}</span><span class="s">${esc(sub)} — ${fmtMin(minutes(A.cccWords(n)))}</span></span>${A.I.chev}</a>`;
+  }
+  function cccOffer() {
+    const C = A.S.ccc, P = A.S.plan;
+    if (C.on || A.S.tips.ccc || C.pos >= TL.CCC_TOTAL) return '';
+    const T = clamp(A.planIndex(), 0, P.readings.length - 1), n = P.readings.length - T;
+    const per = Math.ceil((TL.CCC_TOTAL - C.pos) / Math.max(1, n));
+    return `<div class="notice"><p><b>Read the Catechism alongside your plan.</b> About ${per} paragraphs a day (${fmtMin(minutes(A.cccWords(per)))}) takes you through all 2,865 by ${fmtDate(A.dayDate(P.readings.length - 1), { month: 'long', day: 'numeric' })}, when your plan ends.</p>
+      <div class="row"><button class="btn small" data-a="ccc-on">Add it to my plan</button><button class="btn small ghost" data-a="tip-off" data-tip="ccc">Not now</button></div></div>`;
+  }
+  A.actions['ccc-on'] = () => { A.cccEnable(true); A.toast('The Catechism is now part of each day.'); A.route(); };
   function dayNav(d) {
     const n = A.S.plan.readings.length;
     return `<div class="daynav"><button data-a="day" data-d="${d - 1}" ${d <= 0 ? 'disabled' : ''}>${A.I.prev.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Day ${d}</button>
@@ -592,6 +687,7 @@
     if (ins.length) html += `<section class="sec"><header><h2>Insights for today</h2></header>${ins.map(p => `
       <div class="block"><p class="meta">${esc(A.ref(p.r[0], p.r[1]))}</p><h3>${esc(p.t)}</h3><p>${esc(p.i)}</p>
       <a class="go" href="#/read/${A.bible.books[A.bible.slotBook[p.r[0]]].id}/${A.bible.slotChap[p.r[0]]}/${A.bible.firstVerseNum(p.r[0])}">Go to the passage</a></div>`).join('')}</section>`;
+    html += '<div id="fx"></div>'; // the Fathers, filled in when their chapter has loaded
     if (paras.length) {
       html += `<section class="sec"><header><h2>In the Catechism</h2>${paras.length > 4 ? `<button data-a="all-ccc">All ${paras.length}</button>` : ''}</header>${paras.slice(0, 4).map(cccBlock).join('')}</section>`;
     }
@@ -606,6 +702,7 @@
       ${notes.some(n => /\b(NU|TR|MT)\b/.test(n.html)) ? `<p class="faint small">NU: the critical Greek text (Nestle–Aland/UBS) used by most modern Bibles, including the Ignatius. TR: the Textus Receptus behind the King James. MT: the Majority Text this translation follows.</p>` : ''}</section>`;
     if (digs.length) html += `<section class="sec"><header><h2>From archaeology</h2><a href="#/explore/timeline/dig">More</a></header>${digs.slice(0, 2).map(digBlock).join('')}</section>`;
     box.innerHTML = html;
+    if (A.fathersToday) A.fathersToday(d, runs).then(h => { const fx = $('#fx'); if (fx && h) fx.outerHTML = h; }).catch(() => {});
   };
   function cccBlock(x) {
     const path = A.cccPath(x.p);
@@ -675,6 +772,9 @@
       const [core, study, ccc] = await Promise.all(['data/core.json', 'data/study.json', 'data/ccc.json'].map(u => fetch(u).then(r => { if (!r.ok) throw new Error(u); return r.json(); })));
       A.bible = new TL.Bible(core); A.study = study; A.ccc = ccc;
       prepCCC();
+      // the Fathers' index (which chapters have commentary, and whose): optional, so it never holds up the app
+      A.fathersIndex = await fetch('data/fathers/index.json').then(r => (r.ok ? r.json() : null)).catch(() => null);
+      if (A.S.ccc.on && !A.S.ccc.plan) A.cccResched();
       A.loadBits();
       A.applyTheme();
       matchMedia('(prefers-color-scheme: dark)').addEventListener('change', A.applyTheme);

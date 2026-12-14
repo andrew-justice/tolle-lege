@@ -45,6 +45,7 @@
         <p class="small">Goodreads no longer lets apps post updates, so this copies your progress and opens your book on Goodreads, where you paste it into “Update progress.”</p>
         <button class="btn small" data-a="goodreads" style="margin-top:10px">Copy progress and open Goodreads</button></div></section>
       ${st ? `<section class="sec"><header><h2>Pace</h2><span class="faint small">${fmtDate(parseISO(A.S.plan.start), { month: 'short', day: 'numeric' })} – ${fmtDate(A.dayDate(A.S.plan.readings.length - 1), { month: 'short', day: 'numeric', year: 'numeric' })}</span></header>${paceChart()}</section>` : ''}
+      ${cccProgress()}
       <section class="sec"><header><h2>Reading days</h2><span class="faint small">Last 26 weeks</span></header>${heatmap()}</section>
       <section class="sec"><header><h2>Seals</h2><span class="faint small">${Object.keys(A.S.badges).length} of ${A.BADGES.length}</span></header>
         <div class="seals">${A.BADGES.map(b => `<button data-a="badge" data-id="${b.id}" class="${A.S.badges[b.id] ? '' : 'locked'}">${A.sealSVG(b.mark, { locked: !A.S.badges[b.id] })}<span>${esc(b.name)}</span></button>`).join('')}</div></section>
@@ -81,12 +82,22 @@
       <text x="${W - pr}" y="${H - 4}" text-anchor="end">day ${N}</text><text x="${pl}" y="${H - 4}">day 1</text></svg>
       <p class="faint small" style="margin:4px 0 0">Dashed line: the schedule. Colored line: days you’ve completed.</p>`;
   }
+  function cccProgress() {
+    const C = A.S.ccc;
+    if (!C.on && !C.pos) return '';
+    const pct = (C.pos / TL.CCC_TOTAL) * 100;
+    const part = TL.CCC_PARTS.find(x => C.pos + 1 >= x[0] && C.pos + 1 <= x[1]);
+    return `<section class="sec"><header><h2>Catechism</h2>${C.on ? '<a href="#/ccc">Today’s paragraphs</a>' : '<a href="#/settings">Settings</a>'}</header>
+      <div class="block" style="padding-top:0"><p style="margin:0;color:var(--ink)">You’ve read <b>${n0(C.pos)}</b> of 2,865 paragraphs (${pct < 1 && C.pos ? '<1' : Math.round(pct)}%).</p>
+      <div class="meter"><i style="width:${pct.toFixed(1)}%"></i></div>
+      <p class="small">${C.pos >= TL.CCC_TOTAL ? 'The whole Catechism, read.' : `${part ? `Now in ${part[2] === 'Prologue' ? 'the Prologue' : `Part ${TL.CCC_PARTS.indexOf(part)}: ${part[2]}`}. ` : ''}${C.on ? '' : 'Paused; turn it on in Settings.'}`}</p></div></section>`;
+  }
   function heatmap() {
     const days = 26 * 7; const end = new Date(); const start = TL.addDays(end, -(days - 1) - end.getDay());
     const target = A.S.plan ? A.bible.total / A.S.plan.days : 2400;
     let cells = '';
     for (let d = start; d <= TL.addDays(end, 6 - end.getDay()); d = TL.addDays(d, 1)) {
-      const w = A.S.readDays[iso(d)] || 0;
+      const w = (A.S.readDays[iso(d)] || 0) + A.cccWords(A.S.ccc.days[iso(d)] || 0);
       const fut = d > end;
       const l = fut ? 'fut' : w <= 0 ? '' : w < target * 0.5 ? 'l1' : w < target * 1.2 ? 'l2' : 'l3';
       cells += `<i class="${l}" title="${iso(d)}${w ? `: ${n0(w)} words` : ''}"></i>`;
@@ -480,7 +491,7 @@
      ===================================================================== */
   A.views.settings = async function (view) {
     A.setTop(A.topTitle('Settings', { back: true }));
-    const P = A.S.plan, s = A.S.settings;
+    const P = A.S.plan, s = A.S.settings, C = A.S.ccc;
     const ign = A.S.ign;
     const end = P ? A.dayDate(P.readings.length - 1) : null;
     view.innerHTML = `<div class="wrap fadein">
@@ -498,6 +509,17 @@
         <label class="btn small ${ign ? 'ghost' : ''}" style="cursor:pointer">${ign ? 'Re-import' : 'Import your Ignatius Bible (EPUB or Word)'}<input type="file" accept=".epub,.docx,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document" id="ignfile" hidden></label>
         ${ign ? '<button class="btn small quiet" data-a="ign-remove" style="margin-left:6px">Remove</button>' : ''}
         <p class="faint small">The file is read on this phone and its text is stored only here. It is never uploaded.</p></section>
+      <section class="sec"><header><h2>Catechism</h2></header>
+        <label class="toggle"><span>Read the Catechism alongside my plan</span><input type="checkbox" id="ccc-on" ${C.on ? 'checked' : ''} ${P ? '' : 'disabled'}></label>
+        <p class="faint small" style="margin-top:2px">${cccSummary()}</p>
+        ${A.S.cccText ? `<div class="block" style="padding-top:6px"><h3>Your copy of the Catechism</h3><p>${n0(A.S.cccText.n)} paragraphs imported ${A.S.cccText.at ? fmtDate(parseISO(A.S.cccText.at), { month: 'long', day: 'numeric' }) : ''}. The day’s paragraphs, and any paragraph you open, show here instead of on the website.</p></div>` : '<p class="muted" style="margin:10px 0">Have the Catechism as an EPUB or Word file? Import it to read the day’s paragraphs here, offline.</p>'}
+        <label class="btn small ${A.S.cccText ? 'ghost' : ''}" style="cursor:pointer">${A.S.cccText ? 'Re-import' : 'Import your Catechism (EPUB or Word)'}<input type="file" accept=".epub,.docx,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document" id="cccfile" hidden></label>
+        ${A.S.cccText ? '<button class="btn small quiet" data-a="ccc-remove" style="margin-left:6px">Remove</button>' : ''}
+        <p class="faint small">The file is read on this phone and its text is stored only here. It is never uploaded.</p></section>
+      <section class="sec"><header><h2>Church Fathers</h2></header>
+        <p class="muted" style="margin-top:0">Their commentary loads a chapter at a time and stays on this phone; the coming week’s chapters are saved automatically whenever you open Today online.</p>
+        <p class="faint small" id="fx-status">Checking what’s saved…</p>
+        <button class="btn small ghost" data-a="fx-all">Save all for offline (about 17 MB)</button></section>
       <section class="sec"><header><h2>Goodreads</h2></header>
         <label class="field"><span>Your book’s Goodreads page</span><input type="url" id="grurl" placeholder="https://www.goodreads.com/book/show/…" value="${esc(s.grUrl)}"></label>
         <label class="field"><span>Pages in your edition (optional, for page numbers)</span><input type="number" inputmode="numeric" id="grpages" placeholder="e.g. 1960" value="${s.grPages || ''}"></label></section>
@@ -506,18 +528,48 @@
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" data-a="backup">Export backup</button><label class="btn small ghost" style="cursor:pointer">Restore backup<input type="file" accept=".json,application/json" id="restore" hidden></label></div>
         <p class="faint small" id="offline">Checking offline library…</p></section>
       <section class="sec"><header><h2>About</h2></header>
-        <p class="small muted" style="margin-top:0">Scripture: World English Bible, Catholic Edition (eBible.org, public domain). Catechism: paragraph numbers, headings and Scripture references only; links open the text at scborromeo.org (© Libreria Editrice Vaticana). Maps: Natural Earth. Introductions, insights, timeline and questions were written for this app.</p>
+        <p class="small muted" style="margin-top:0">Scripture: World English Bible, Catholic Edition (eBible.org, public domain). Catechism: paragraph numbers, headings and Scripture references only; links open the text at scborromeo.org (© Libreria Editrice Vaticana). Church Fathers: public-domain translations gathered by the Historical Christian Faith project (historicalchristian.faith). Maps: Natural Earth. Introductions, insights, timeline and questions were written for this app.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px"><button class="btn small ghost" data-a="check-update">Check for updates</button><button class="btn small quiet" data-a="reset">Erase all progress</button></div>
         <p class="faint small" id="ver"></p></section>
     </div>`;
     A.mountThemePicker($('#theme-pick'));
-    if ('caches' in window) caches.keys().then(ks => { const k = ks.filter(x => x.startsWith('tl-')).sort().pop(); const el = $('#ver'); if (el && k) el.textContent = `Version ${k.slice(3)}`; }).catch(() => {});
+    // the app's own cache is named for its version (tl-2026-…); the Bible text and the Fathers have caches of their own
+    if ('caches' in window) caches.keys().then(ks => { const k = ks.filter(x => /^tl-\d/.test(x)).sort().pop(); const el = $('#ver'); if (el && k) el.textContent = `Version ${k.slice(3)}`; }).catch(() => {});
+    $('#ccc-on').addEventListener('change', e => { A.cccEnable(e.target.checked); A.toast(e.target.checked ? 'The Catechism is now part of each day.' : 'The Catechism is off. Your place is kept.'); A.route(); });
+    $('#cccfile').addEventListener('change', e => { const f = e.target.files[0]; if (f) A.importCatechism(f); e.target.value = ''; });
+    fathersStatus();
     const wpm = $('#wpm'); wpm.addEventListener('input', () => { s.wpm = +wpm.value; $('#wpmv').textContent = s.wpm; A.save(); });
     $('#grurl').addEventListener('change', e => { s.grUrl = e.target.value.trim(); A.save(); A.toast('Saved.'); });
     $('#grpages').addEventListener('change', e => { s.grPages = Math.max(0, parseInt(e.target.value, 10) || 0); A.save(); A.toast('Saved.'); });
     $('#ignfile').addEventListener('change', e => { const f = e.target.files[0]; if (f) A.importIgnatius(f); e.target.value = ''; });
     $('#restore').addEventListener('change', e => { const f = e.target.files[0]; if (f) restore(f); e.target.value = ''; });
     offlineStatus();
+  };
+  function cccSummary() {
+    const C = A.S.ccc, P = A.S.plan;
+    if (C.pos >= TL.CCC_TOTAL) return 'You’ve read the whole Catechism.';
+    if (!P) return 'Choose a reading plan first.';
+    const T = clamp(A.planIndex(), 0, P.readings.length - 1), n = P.readings.length - T;
+    const per = Math.ceil((TL.CCC_TOTAL - C.pos) / Math.max(1, n));
+    const end = fmtDate(A.dayDate(P.readings.length - 1), { month: 'long', day: 'numeric' });
+    return C.on ? `About ${per} paragraphs a day, finishing ${end}. You’ve read ${n0(C.pos)} of 2,865.`
+      : `About ${per} paragraphs a day${C.pos ? ` from ¶ ${C.pos + 1}` : ''} would finish all 2,865 by ${end}, with your plan.`;
+  }
+  async function fathersStatus() {
+    const el = $('#fx-status'); if (!el) return;
+    const total = A.fathersFiles().length;
+    if (!total) { el.textContent = 'The Fathers’ commentary hasn’t loaded yet. Connect to the internet and open this page again.'; return; }
+    const n = await A.fathersSaved();
+    if (!$('#fx-status')) return;
+    el.textContent = n >= total ? `All ${n0(total)} chapters with commentary are saved for offline reading.` : `${n0(n)} of ${n0(total)} chapters with commentary saved on this phone.`;
+  }
+  A.actions['fx-all'] = async el => {
+    if (navigator.onLine === false) { A.toast('Connect to the internet to download the commentary.'); return; }
+    el.disabled = true;
+    const res = await A.fathersSaveAll((done, total) => { const st = $('#fx-status'); if (st) st.textContent = `Saving… ${n0(done)} of ${n0(total)}`; });
+    el.disabled = false;
+    if (res.failed) A.toast(`${n0(res.failed)} chapters didn’t download. Try again later.`);
+    fathersStatus();
   };
   async function offlineStatus() {
     const el = $('#offline'); if (!el) return;
@@ -535,7 +587,7 @@
     A.openSheet(`<h2>Erase all progress?</h2><p class="muted">This removes your plan, reading history, notes, highlights and seals from this device. Export a backup first if you might want it back.</p>
       <div style="display:flex;gap:8px;margin-top:14px"><button class="btn" data-a="reset-yes" style="background:#b3261e">Erase everything</button><button class="btn quiet" data-a="close-sheet">Cancel</button></div>`);
   };
-  A.actions['reset-yes'] = async () => { localStorage.removeItem('tolle-lege.v1'); try { await idbClear(); } catch (e) { /* none */ } location.hash = '#/start'; location.reload(); };
+  A.actions['reset-yes'] = async () => { localStorage.removeItem('tolle-lege.v1'); try { await idbClear('ign'); await idbClear('ccc'); } catch (e) { /* none */ } location.hash = '#/start'; location.reload(); };
   A.actions.backup = async () => {
     const data = JSON.stringify({ app: 'tolle-lege', v: 1, exported: new Date().toISOString(), state: A.S });
     const name = `tolle-lege-backup-${todayISO()}.json`;
@@ -600,10 +652,17 @@
   /* =====================================================================
      IGNATIUS IMPORT (on-device only)
      ===================================================================== */
-  function idb() { return new Promise((res, rej) => { const r = indexedDB.open('tolle-lege', 1); r.onupgradeneeded = () => r.result.createObjectStore('ign'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
-  async function idbPut(k, v) { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction('ign', 'readwrite'); tx.objectStore('ign').put(v, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
-  async function idbGet(k) { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction('ign', 'readonly'); const r = tx.objectStore('ign').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
-  async function idbClear() { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction('ign', 'readwrite'); tx.objectStore('ign').clear(); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
+  // two stores: "ign" holds the imported Bible, "ccc" the imported Catechism
+  function idb() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('tolle-lege', 2);
+      r.onupgradeneeded = () => { const db = r.result; ['ign', 'ccc'].forEach(s => { if (!db.objectStoreNames.contains(s)) db.createObjectStore(s); }); };
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+  }
+  async function idbPut(k, v, store = 'ign') { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction(store, 'readwrite'); tx.objectStore(store).put(v, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
+  async function idbGet(k, store = 'ign') { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction(store, 'readonly'); const r = tx.objectStore(store).get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+  async function idbClear(store = 'ign') { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction(store, 'readwrite'); tx.objectStore(store).clear(); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
   const ignCache = {};
   A.ignBook = async id => { if (id in ignCache) return ignCache[id]; try { ignCache[id] = await idbGet(id); } catch (e) { ignCache[id] = null; } return ignCache[id]; };
 
@@ -785,4 +844,105 @@
     A.pendingImport = null; A.save(); A.closeSheet(); A.toast('Ignatius text saved on this phone.'); A.route();
   };
   A.actions['ign-remove'] = async () => { try { await idbClear(); } catch (e) { /* ignore */ } Object.keys(ignCache).forEach(k => delete ignCache[k]); A.S.ign = null; A.S.settings.trans = 'web'; A.save(); A.toast('Imported text removed.'); A.route(); };
+
+  /* =====================================================================
+     CATECHISM — the day's paragraphs, and an imported copy kept only on this phone
+     ===================================================================== */
+  let cccMem; // undefined until loaded; null when there's no imported copy
+  A.cccParas = async function () {
+    if (cccMem !== undefined) return cccMem;
+    if (!A.S.cccText) return (cccMem = null);
+    let t;
+    try { t = await idbGet('text', 'ccc'); } catch (e) { return null; } // try again next time
+    cccMem = t || null;
+    if (!cccMem) { A.S.cccText = null; A.save(); } // not on this phone (a backup restored from another device)
+    return cccMem;
+  };
+  A.importCatechism = async function (file) {
+    A.openSheet(`<h2>Reading your Catechism…</h2><div class="spin"></div><p class="muted small" style="text-align:center">${esc(file.name)} — this stays on your phone.</p>`);
+    try {
+      const entries = TL.zipEntries(new Uint8Array(await file.arrayBuffer()));
+      let paras;
+      if (entries['word/document.xml']) {
+        const xml = await inflate(entries['word/document.xml']);
+        const styles = entries['word/styles.xml'] ? await inflate(entries['word/styles.xml']) : '';
+        paras = TL.docxParagraphs(xml, TL.docxStyleNames(styles));
+      } else if (entries['META-INF/container.xml'] || entries.mimetype) paras = await A.epubToParagraphs(entries);
+      else throw new Error('This file isn’t an EPUB or a .docx Word document.');
+      const res = TL.parseCatechism(paras);
+      A.pendingCCC = res;
+      const f = res.report.found, miss = res.report.missing;
+      const list = miss.slice(0, 10).map(r => (r[0] === r[1] ? r[0] : `${r[0]}–${r[1]}`)).join(', ');
+      A.openSheet(`<h2>Found ${n0(f)} of 2,865 paragraphs</h2>
+        <p class="muted">${f >= 2800 ? 'Save it to read each day’s paragraphs here, offline, and to see a paragraph’s text whenever you tap ¶.' : f ? 'Part of the Catechism was found. You can save it; paragraphs that weren’t found open on the website instead.' : 'No numbered Catechism paragraphs were found in this file.'}</p>
+        ${f && miss.length ? `<p class="faint small">Not found: ${list}${miss.length > 10 ? '…' : ''}.</p>` : ''}
+        ${f ? `<p class="small muted">Paragraph ${Object.keys(res.text)[0]} begins “${esc(snipText(Object.values(res.text)[0], 90))}”</p>` : ''}
+        <div style="display:flex;gap:8px;margin-top:12px"><button class="btn" data-a="ccc-save" ${f ? '' : 'disabled'}>Save to this phone</button><button class="btn quiet" data-a="close-sheet">Cancel</button></div>
+        ${f && f < 2800 ? '<p class="faint small">An EPUB where each paragraph starts with its number reads best. If yours is laid out differently, the numbers may be in the margin of the page images rather than the text.</p>' : ''}`);
+    } catch (e) {
+      console.error(e);
+      A.openSheet(`<h2>Couldn’t read that file</h2><p class="muted">${esc(e.message)}</p>`);
+    }
+  };
+  const snipText = (t, n) => { t = String(t).replace(/\s+/g, ' '); return t.length > n ? t.slice(0, t.lastIndexOf(' ', n)) + '…' : t; };
+  A.actions['ccc-save'] = async () => {
+    const res = A.pendingCCC; if (!res) return;
+    try { await idbPut('text', res.text, 'ccc'); } catch (e) { A.toast(`Couldn’t save on this phone (${e.message}).`); return; }
+    cccMem = res.text; A.S.cccText = { n: res.report.found, at: todayISO() }; A.pendingCCC = null;
+    A.save(); A.closeSheet(); A.toast('Catechism saved on this phone.'); A.route();
+  };
+  A.actions['ccc-remove'] = async () => { try { await idbClear('ccc'); } catch (e) { /* ignore */ } cccMem = null; A.S.cccText = null; A.save(); A.toast('Imported Catechism removed.'); A.route(); };
+
+  A.views.ccc = async function (view, args) {
+    A.setTop(A.topTitle('Catechism', { back: true }));
+    const C = A.S.ccc, P = A.S.plan;
+    if (!P || !C.on || !C.plan) {
+      view.innerHTML = `<div class="wrap empty fadein"><p>The Catechism isn’t part of your plan yet.</p>${P ? '<button class="btn small" data-a="ccc-on">Add it to my plan</button>' : ''}</div>`;
+      return;
+    }
+    const st = A.planStatus();
+    const d = args[0] != null && !isNaN(+args[0]) ? clamp(+args[0], 0, P.readings.length - 1) : clamp(st.T, 0, P.readings.length - 1);
+    const left = A.cccPortion(d), rng = left || A.cccDayRange(d);
+    const pct = Math.round((C.pos / TL.CCC_TOTAL) * 100);
+    if (!rng) {
+      view.innerHTML = `<div class="wrap fadein"><p class="eyebrow">Catechism of the Catholic Church</p><h2 class="h-day">${C.pos >= TL.CCC_TOTAL ? 'All 2,865 paragraphs read' : 'Nothing scheduled'}</h2>
+        <p class="muted">${C.pos >= TL.CCC_TOTAL ? 'You’ve read the whole Catechism.' : `You’ve read through ¶ ${C.pos}.`}</p><div class="meter"><i style="width:${pct}%"></i></div></div>`;
+      return;
+    }
+    const [a, b] = rng, n = b - a + 1;
+    const T = A.S.cccText ? await A.cccParas() : null;
+    const crumbs = A.cccHeads(a, a).map(t => A.cleanTitle(t[1])).filter(Boolean);
+    let body = '';
+    if (T) {
+      for (let p = a; p <= b; p++) {
+        A.ccc.toc.filter(t => t[2] === p && t[0] >= 1).sort((x, y) => x[0] - y[0]).forEach(t => { body += `<p class="ccc-head l${t[0]}">${esc(t[1])}</p>`; });
+        body += `<div class="para">${T[p] ? A.cccParaHTML(p, T[p]) : `<p><span class="ccc-n">${p}</span> <button class="linkish" data-a="open-link" data-ccc="1" data-href="${esc(A.cccLink(p))}">Not in your copy — read it online</button></p>`}</div>`;
+      }
+      body = `<div class="ccc-text">${body}</div>`;
+    } else {
+      // headings in this portion, and the website's pages that hold it
+      const rows = A.ccc.toc.filter(t => t[0] <= 6 && t[2] >= a && t[2] <= b).sort((x, y) => x[2] - y[2] || x[0] - y[0]);
+      const pages = [];
+      for (let p = a; p <= b; p++) { const pg = A.cccPath(p).page || 'prologue.htm'; const l = pages[pages.length - 1]; if (l && l.pg === pg) l.b = p; else pages.push({ pg, a: p, b: p }); }
+      body = `${rows.length ? `<div class="ccc-map">${rows.map(t => `<div class="row l${t[0]}"><span class="n">¶ ${t[2]}${t[3] > t[2] ? `–${Math.min(t[3], b)}` : ''}</span><span class="h">${esc(A.cleanTitle(t[1]) || t[1])}</span></div>`).join('')}</div>` : ''}
+        <div style="display:grid;gap:8px;margin-top:16px">${pages.map(g => `<button class="btn block ${pages.length > 1 ? 'ghost' : ''}" data-a="open-link" data-ccc="1" data-href="${esc(`${A.ccc.base}${g.pg}#${g.a}`)}">Read ¶ ${g.a}${g.b > g.a ? `–${g.b}` : ''} online ${A.I.ext.replace('<svg', '<svg width="18" height="18"')}</button>`).join('')}</div>
+        <p class="faint small" style="margin-top:10px">Opens the text on scborromeo.org (internet needed). If you have the Catechism as an ebook, <a href="#/settings">import it in Settings</a> to read it here, offline.</p>`;
+    }
+    view.innerHTML = `<div class="reader fadein">
+      <p class="eyebrow">Day ${d + 1} · Catechism of the Catholic Church</p>
+      <h2 class="h-day">¶ ${a}${n > 1 ? `–${b}` : ''}</h2>
+      <p class="muted small" style="margin:6px 0 0">${crumbs.map(esc).join(' · ')}</p>
+      <p class="faint small" style="margin:4px 0 18px">${n} paragraph${n > 1 ? 's' : ''} · about ${fmtMin(minutes(A.cccWords(n)))} · ${pct}% of the Catechism read</p>
+      ${body}
+      <div class="ccc-done">${left ? `<button class="btn" data-a="ccc-read" data-to="${b}">Mark ¶ ${a}${n > 1 ? `–${b}` : ''} read</button><p>Adds ${n} paragraph${n > 1 ? 's' : ''} to your Catechism progress.</p>`
+        : `<p>${A.I.check.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Read. You’re through ¶ ${C.pos}.</p>`}</div></div>`;
+  };
+  A.actions['ccc-read'] = async el => {
+    const to = +el.dataset.to; el.disabled = true;
+    const n = A.cccMarkRead(to);
+    await A.stamp(`Catechism through ¶ ${to}`, '¶');
+    A.checkBadges();
+    if (n) A.toast(`+${n} XP`);
+    A.go('#/today');
+  };
 })();

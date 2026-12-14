@@ -941,6 +941,83 @@
     return { text: out, report };
   };
 
+  /* ---------------- Catechism alongside the plan ---------------- */
+  TL.CCC_TOTAL = 2865;
+  TL.CCC_PARTS = [[1, 25, 'Prologue'], [26, 1065, 'The Profession of Faith'], [1066, 1690, 'The Celebration of the Christian Mystery'], [1691, 2557, 'Life in Christ'], [2558, 2865, 'Christian Prayer']];
+  /* Spread paragraphs p0..2865 over n days. Returns ends[k]: the last paragraph to have read by the end of
+     day k. A day starts at a heading where one is near the even split, preferring larger divisions. */
+  TL.cccSchedule = function (toc, p0, n, total = TL.CCC_TOTAL) {
+    const ends = [];
+    if (n <= 0) return ends;
+    const left = total - p0 + 1;
+    if (left <= 0) { for (let k = 0; k < n; k++) ends.push(total); return ends; }
+    if (left < n) { for (let k = 0; k < n; k++) ends.push(Math.min(total, p0 - 1 + Math.ceil(((k + 1) * left) / n))); return ends; }
+    const level = {};
+    toc.forEach(t => { const s = t[2]; if (s > p0 && s <= total && (level[s] == null || t[0] < level[s])) level[s] = t[0]; });
+    const per = left / n;
+    const win = Math.max(2, Math.round(per * 0.45));
+    const pen = lv => (lv == null ? 0.6 : lv <= 4 ? 0 : lv === 5 ? 0.05 : lv === 6 ? 0.1 : 0.2);
+    let prev = p0;
+    for (let k = 1; k < n; k++) {
+      const target = p0 + Math.round(k * per);
+      const lo = Math.max(prev + 1, target - win), hi = Math.min(total - (n - 1 - k), target + win);
+      let best = null;
+      for (let s = lo; s <= hi; s++) { const cost = Math.abs(s - target) / per + pen(level[s]); if (!best || cost < best.cost) best = { s, cost }; }
+      const s = best ? best.s : Math.min(Math.max(target, prev + 1), total - (n - 1 - k));
+      ends.push(s - 1); prev = s;
+    }
+    ends.push(total);
+    return ends;
+  };
+
+  /* A Catechism ebook's paragraphs (from the EPUB or Word reader) → { text: {n: "…"}, report }.
+     Paragraph numbers run 1..2865 in order, so the reader only accepts the number it expects next (or one a
+     few ahead when the very next number never appears). Unnumbered text continues the paragraph before it
+     (block quotations, lists); headings and the notes sections end it. */
+  TL.parseCatechism = function (paras, total = TL.CCC_TOTAL) {
+    const out = {};
+    const lines = paras.map(p => {
+      const runs = p.runs || [{ t: p.text }];
+      // drop footnote markers (superscript numbers and note links), keep a leading number even when superscript
+      let lead = '', i = 0;
+      while (i < runs.length && !runs[i].t.trim()) i++;
+      if (i < runs.length && /^\s*\d{1,4}\.?\s*$/.test(runs[i].t)) { lead = runs[i].t.trim().replace(/\.$/, '') + ' '; i++; }
+      const body = runs.slice(i).filter(r => !(r.rstyle === 'footnote' || (r.sup && /^\s*[\d*†‡]+\s*$/.test(r.t)))).map(r => r.t).join('');
+      return { text: (lead + body).replace(/\s+/g, ' ').trim(), style: p.style || '', raw: (p.text || '').trim() };
+    }).filter(l => l.text);
+    const isHead = l => /^Heading/.test(l.style) || (l.text.length < 140 && /^(PART|SECTION|CHAPTER|ARTICLE|PARAGRAPH|IN BRIEF|PROLOGUE|APOSTOLIC CONSTITUTION)\b/.test(l.text)) ||
+      (l.text.length < 90 && /[A-Z]{3}/.test(l.text) && l.text === l.text.toUpperCase() && !/^\d/.test(l.text)) || l.style === 'Notes';
+    const NUM = /^(\d{1,4})(?:\.(?!\d)|\s)\s*(\S[\s\S]*)?$/;
+    const looksNote = body => /^(cf\.|ibid|see |st\.? [a-z]+,|[A-Z][a-z]{0,5}\.? ?\d+[,:]\d)/i.test(body) && body.length < 400;
+    const numOf = l => { const m = l.text.match(NUM); return m ? { n: +m[1], body: m[2] || '' } : null; };
+    let next = 1, cur = null, pending = false;
+    const missing = [];
+    const start = (n, body) => { for (let k = next; k < n; k++) missing.push(k); out[n] = body; cur = n; next = n + 1; pending = false; };
+    for (let i = 0; i < lines.length && next <= total; i++) {
+      const l = lines[i];
+      if (isHead(l)) { cur = null; pending = false; continue; }
+      if (/^[\d\s,;–—-]+$/.test(l.text)) { // a number alone (the paragraph's, before its text) or a margin list of references
+        const solo = l.text.match(/^(\d{1,4})\.?$/);
+        if (solo && +solo[1] === next) { pending = true; cur = null; }
+        continue;
+      }
+      const m = numOf(l);
+      if (m && m.n === next && /[A-Za-z]/.test(m.body) && !looksNote(m.body)) { start(next, m.body); continue; }
+      if (pending) { start(next, l.text); continue; }
+      if (m && m.n > next && m.n <= next + 4 && /[A-Za-z]/.test(m.body) && !looksNote(m.body)) {
+        // the expected number is missing in this copy: accept a close one if its successor follows soon
+        const ahead = lines.slice(i + 1, i + 40).some(x => { const y = numOf(x); return y && y.n === m.n + 1; });
+        if (ahead) { start(m.n, m.body); continue; }
+      }
+      if (m && m.n !== next && (looksNote(m.body) || m.body.length < 200)) { cur = null; continue; } // a footnote
+      if (cur != null) out[cur] += '\n' + l.text;
+    }
+    for (let k = next; k <= total; k++) missing.push(k);
+    const ranges = [];
+    missing.forEach(k => { const r = ranges[ranges.length - 1]; if (r && r[1] === k - 1) r[1] = k; else ranges.push([k, k]); });
+    return { text: out, report: { found: Object.keys(out).length, total, missing: ranges } };
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = TL;
   else root.TL = TL;
 })(typeof window !== 'undefined' ? window : globalThis);
