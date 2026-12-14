@@ -857,16 +857,19 @@
   /* =====================================================================
      CATECHISM — the day's paragraphs, and an imported copy kept only on this phone
      ===================================================================== */
-  let cccMem; // undefined until loaded; null when there's no imported copy
+  let cccMem, cccLeadMem = {}; // undefined until loaded; null when there's no imported copy
   A.cccParas = async function () {
     if (cccMem !== undefined) return cccMem;
     if (!A.S.cccText) return (cccMem = null);
-    let t;
-    try { t = await idbGet('text', 'ccc'); } catch (e) { return null; } // try again next time
-    cccMem = t || null;
+    let t, lead;
+    try { t = await idbGet('text', 'ccc'); lead = await idbGet('lead', 'ccc'); } catch (e) { return null; } // try again next time
+    cccMem = t || null; cccLeadMem = lead || {};
     if (!cccMem) { A.S.cccText = null; A.save(); } // not on this phone (a backup restored from another device)
     return cccMem;
   };
+  // what stands before a paragraph among its headings (an epigraph, the Creeds, the Ten Commandments), once cccParas has
+  // loaded: [how many of the paragraph's outline headings come before it, its text]
+  A.cccLead = p => (Array.isArray(cccLeadMem[p]) ? cccLeadMem[p] : null);
   A.importCatechism = async function (file) {
     A.openSheet(`<h2>Reading your Catechism…</h2><div class="spin"></div><p class="muted small" style="text-align:center">${esc(file.name)} — this stays on your phone.</p>`);
     try {
@@ -880,7 +883,7 @@
       } else if (entries['META-INF/container.xml'] || entries.mimetype) paras = await A.epubToParagraphs(entries);
       else if (pages.length) { paras = await webPagesToParagraphs(entries, pages); web = true; } // the Vatican's pages, saved by the Shortcut
       else throw new Error('This file isn’t an EPUB, a .docx Word document, or a .zip of the Catechism’s web pages.');
-      const res = TL.parseCatechism(paras);
+      const res = TL.parseCatechism(paras, TL.CCC_TOTAL, A.ccc && A.ccc.toc);
       A.pendingCCC = res;
       const f = res.report.found, miss = res.report.missing;
       if (!f && web && pages.length < 300) { // the Shortcut's archive, without the pages in it
@@ -921,13 +924,26 @@
   async function webPagesToParagraphs(entries, names) {
     const num = n => { const m = n.match(/__P([0-9A-Z]+)\.html?$/i); return m ? parseInt(m[1], 36) : null; };
     const idx = n => { const m = n.match(/(?:^|\/)(\d+)\.html?$/i); return m ? +m[1] : null; };
+    // Shortcuts names each page after its title, numbering the repeats: "… IntraText.html", "… IntraText-2.html" …
+    const dup = n => { const m = n.match(/^(.*?)(?:-(\d+))?\.html?$/i); return m ? { base: m[1], k: m[2] ? +m[2] : 1 } : null; };
+    const ds = names.map(dup), sameBase = ds.every(d => d && d.base === ds[0].base) && new Set(ds.map(d => d.k)).size === names.length;
     if (names.every(n => num(n) != null)) names = names.slice().sort((a, b) => num(a) - num(b)); // __P1 … __PAE
-    else if (names.every(n => idx(n) != null)) names = names.slice().sort((a, b) => idx(a) - idx(b)); // 1.html, 2.html …; otherwise the archive's order
+    else if (names.every(n => idx(n) != null)) names = names.slice().sort((a, b) => idx(a) - idx(b)); // 1.html, 2.html …
+    else if (sameBase) names = names.slice().sort((a, b) => dup(a).k - dup(b).k); // otherwise the archive's order
     let paras = [];
     for (const n of names) {
       const doc = parseXml(decodePage(await inflateBytes(entries[n])), 'text/html');
+      // the notes sit at the foot of each page, after a short rule: leave them, and the page's links, out
+      const hrs = Array.from(doc.getElementsByTagName('hr'));
+      const rule = hrs.find(h => /^\s*30%/.test(h.getAttribute('width') || ''));
+      if (rule && doc.body && doc.body.lastChild) { const r = doc.createRange(); r.setStartAfter(rule); r.setEndAfter(doc.body.lastChild); r.deleteContents(); }
+      // and the page's heading block (the site's links, the book's title, where the page sits in the book), which ends at a thin plain rule
+      const top = hrs.find(h => h !== rule && h.hasAttribute('noshade') && (h.getAttribute('size') || '').trim() === '1' && !h.getAttribute('width'));
+      if (top && doc.body && doc.body.firstChild && doc.body.contains(top)) { const r = doc.createRange(); r.setStartBefore(doc.body.firstChild); r.setEndAfter(top); r.deleteContents(); }
+      Array.from(doc.querySelectorAll('center')).forEach(c => { if (/Previous|Next|Copyright/.test(c.textContent)) c.remove(); });
+      Array.from(doc.querySelectorAll('a[href^="#$"]')).forEach(a => (a.closest('sup') || a).remove()); // note markers in the text
       const css = Array.from(doc.getElementsByTagName('style')).map(x => x.textContent).join('\n');
-      paras.push({ style: 'Heading', text: '§', runs: [{ t: '§' }] }); // a new page: nothing carries over from the one before
+      paras.push({ style: 'Break', text: '§', runs: [{ t: '§' }] }); // a new page: a paragraph doesn't carry over from the one before
       paras = paras.concat(epubParagraphs(doc, TL.cssClassFlags(css)));
     }
     return paras;
@@ -943,11 +959,11 @@
   const snipText = (t, n) => { t = String(t).replace(/\s+/g, ' '); return t.length > n ? t.slice(0, t.lastIndexOf(' ', n)) + '…' : t; };
   A.actions['ccc-save'] = async () => {
     const res = A.pendingCCC; if (!res) return;
-    try { await idbPut('text', res.text, 'ccc'); } catch (e) { A.toast(`Couldn’t save on this phone (${e.message}).`); return; }
-    cccMem = res.text; A.S.cccText = { n: res.report.found, at: todayISO() }; A.pendingCCC = null;
+    try { await idbPut('text', res.text, 'ccc'); await idbPut('lead', res.lead || {}, 'ccc'); } catch (e) { A.toast(`Couldn’t save on this phone (${e.message}).`); return; }
+    cccMem = res.text; cccLeadMem = res.lead || {}; A.S.cccText = { n: res.report.found, at: todayISO() }; A.pendingCCC = null;
     A.save(); A.closeSheet(); A.toast('Catechism saved on this phone.'); A.route();
   };
-  A.actions['ccc-remove'] = async () => { try { await idbClear('ccc'); } catch (e) { /* ignore */ } cccMem = null; A.S.cccText = null; A.save(); A.toast('Imported Catechism removed.'); A.route(); };
+  A.actions['ccc-remove'] = async () => { try { await idbClear('ccc'); } catch (e) { /* ignore */ } cccMem = null; cccLeadMem = {}; A.S.cccText = null; A.save(); A.toast('Imported Catechism removed.'); A.route(); };
 
   A.views.ccc = async function (view, args) {
     A.setTop(A.topTitle('Catechism', { back: true }));
@@ -971,7 +987,9 @@
     let body = '';
     if (T) {
       for (let p = a; p <= b; p++) {
-        A.ccc.toc.filter(t => t[2] === p && t[0] >= 1).sort((x, y) => x[0] - y[0]).forEach(t => { body += `<p class="ccc-head l${t[0]}">${esc(t[1])}</p>`; });
+        const heads = A.ccc.toc.filter(t => t[2] === p && t[0] >= 1).sort((x, y) => x[0] - y[0]), L = A.cccLead(p);
+        heads.forEach((t, i) => { if (L && i === L[0]) body += A.cccLeadHTML(L[1]); body += `<p class="ccc-head l${t[0]}">${esc(t[1])}</p>`; });
+        if (L && L[0] >= heads.length) body += A.cccLeadHTML(L[1]);
         body += `<div class="para">${T[p] ? A.cccParaHTML(p, T[p]) : `<p><span class="ccc-n">${p}</span> <button class="linkish" data-a="open-link" data-ccc="1" data-href="${esc(A.cccLink(p))}">Not in your copy — read it online</button></p>`}</div>`;
       }
       body = `<div class="ccc-text">${body}</div>`;

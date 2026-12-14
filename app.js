@@ -553,6 +553,8 @@
   };
   // one imported Catechism paragraph: its number, then its text (line breaks are block quotations and lists)
   A.cccParaHTML = (p, t) => String(t).split('\n').map((x, i) => `<p class="${i ? 'cont' : ''}">${i ? '' : `<span class="ccc-n">${p}</span> `}${esc(x)}</p>`).join('');
+  // the unnumbered text before a paragraph: an epigraph, the Creeds, the Ten Commandments ("## " marks a heading inside it)
+  A.cccLeadHTML = t => `<div class="ccc-lead">${String(t).split('\n').map(x => (/^## /.test(x) ? `<p class="lh">${esc(x.slice(3))}</p>` : `<p>${esc(x)}</p>`)).join('')}</div>`;
 
   /* =====================================================================
      TODAY

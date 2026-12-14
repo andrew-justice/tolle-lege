@@ -970,23 +970,28 @@
     return ends;
   };
 
-  /* A Catechism ebook's paragraphs (from the EPUB or Word reader) → { text: {n: "…"}, report }.
+  /* A Catechism ebook's paragraphs (from the EPUB or Word reader, or the Vatican's web pages) →
+     { text: {n: "…"}, lead: {n: [at, "…"]}, report }.
      Paragraph numbers run 1..2865 in order, so the reader only accepts the number it expects next (or one a
      few ahead when the very next number never appears). Unnumbered text continues the paragraph before it
-     (block quotations, lists); headings and the notes sections end it. */
-  TL.parseCatechism = function (paras, total = TL.CCC_TOTAL) {
-    const out = {};
+     (block quotations, lists); headings and the notes sections end it. Text between a heading and the next
+     paragraph (an epigraph, the Creeds, the Ten Commandments) is kept as that paragraph's lead-in, with
+     "## " before any heading inside it; `at` is how many of the paragraph's outline headings (in the order the
+     app shows them) stand before it. With the app's outline (toc), a plain line that matches the heading where
+     the next paragraph starts is taken as that heading. */
+  TL.parseCatechism = function (paras, total = TL.CCC_TOTAL, toc = null) {
+    const out = {}, lead = {};
     const lines = paras.map(p => {
       const runs = p.runs || [{ t: p.text }];
       // drop footnote markers (superscript numbers and note links), keep a leading number even when superscript
-      let lead = '', i = 0;
+      let num = '', i = 0;
       while (i < runs.length && !runs[i].t.trim()) i++;
-      if (i < runs.length && /^\s*\d{1,4}\.?\s*$/.test(runs[i].t)) { lead = runs[i].t.trim().replace(/\.$/, '') + ' '; i++; }
+      if (i < runs.length && /^\s*\d{1,4}\.?\s*$/.test(runs[i].t)) { num = runs[i].t.trim().replace(/\.$/, '') + ' '; i++; }
       const body = runs.slice(i).filter(r => !(r.rstyle === 'footnote' || (r.sup && /^\s*[\d*†‡]+\s*$/.test(r.t)))).map(r => r.t).join('');
       const raw = (p.text || '').replace(/\s+/g, ' ').trim();
-      const text = (lead + body).replace(/\s*\[\d{1,4}\]/g, '').replace(/\s+/g, ' ').trim(); // "[12]": note links in web copies
+      const text = (num + body).replace(/\s*\[\d{1,4}\]/g, '').replace(/\s+/g, ' ').trim(); // "[12]": note links in web copies
       const bold = runs.some(r => r.t.trim()) && runs.every(r => !r.t.trim() || r.bold);
-      return { text, style: p.style || '', raw, bold };
+      return { text, style: p.style || '', raw, bold, margin: p.margin || 0 };
     }).filter(l => l.text || /^\[\d{1,4}\]/.test(l.raw));
     const isHead = l => /^Heading/.test(l.style) || (l.text.length < 140 && /^(PART|SECTION|CHAPTER|ARTICLE|PARAGRAPH|IN BRIEF|PROLOGUE|APOSTOLIC CONSTITUTION)\b/.test(l.text)) ||
       (l.text.length < 90 && /[A-Z]{3}/.test(l.text) && l.text === l.text.toUpperCase() && !/^\d/.test(l.text)) || l.style === 'Notes' ||
@@ -994,13 +999,89 @@
     const NUM = /^(\d{1,4})(?:\.(?!\d)|\s)\s*(\S[\s\S]*)?$/;
     const looksNote = body => /^(cf\.|ibid|see |st\.? [a-z]+,|[A-Z][a-z]{0,5}\.? ?\d+[,:]\d)/i.test(body) && body.length < 400;
     const numOf = l => { const m = l.text.match(NUM); return m ? { n: +m[1], body: m[2] || '' } : null; };
+
+    // the outline's headings, by the paragraph each starts
+    const key = s => s.toLowerCase().replace(/[‘’“”"'`]/g, '').replace(/[^a-z0-9]+/g, '');
+    const heads = {};
+    (toc || []).forEach(t => { if (t && t[2] > 0 && t[1]) (heads[t[2]] = heads[t[2]] || []).push(key(String(t[1]))); });
+    const lev = (a, b) => { // edit distance
+      let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+      for (let i = 1; i <= a.length; i++) {
+        const nr = [i];
+        for (let j = 1; j <= b.length; j++) nr[j] = Math.min(row[j] + 1, nr[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        row = nr;
+      }
+      return row[b.length];
+    };
+    const same = (a, b) => { // the same heading, allowing a typo, or part of one that a copy sets on two lines
+      if (a === b) return true;
+      const s = Math.min(a.length, b.length), L = Math.max(a.length, b.length), max = Math.max(2, Math.floor(L / 12));
+      if (s < 8) return false;
+      if (s >= 10 && (b.startsWith(a) || b.endsWith(a))) return true;
+      if (a.startsWith(b) && s / L >= 0.6) return true;
+      return L - s <= max && L <= 120 && lev(a, b) <= max;
+    };
+    const tocHead = (l, n) => {
+      if (!heads[n] || l.text.length > 160) return false;
+      const k = key(l.text);
+      return !!k && heads[n].some(h => h === k || (!l.margin && l.text.length < 100 && !/[.:;,]$/.test(l.text) && same(k, h)));
+    };
+    // a short plain line without closing punctuation, just before the next paragraph or a heading (with any
+    // indented quotation between): a subheading the outline doesn't list ("I Am who I Am")
+    const subhead = i => {
+      const l = lines[i];
+      if (l.margin || l.text.length > 70 || !/^["“‘A-Z]/.test(l.text) || !/([A-Za-z0-9]|[A-Za-z]["”’])$/.test(l.text)) return false;
+      let j = i + 1;
+      while (j < lines.length && j < i + 14 && lines[j].margin) j++;
+      const x = lines[j]; if (!x) return false;
+      const y = numOf(x);
+      return (y && y.n === next) || isHead(x) || (!y && tocHead(x, next));
+    };
+
     let next = 1, cur = null, pending = false;
+    let pre = [], open = false; // lines after a heading, before the next paragraph
     const missing = [];
-    const start = (n, body) => { for (let k = next; k < n; k++) missing.push(k); out[n] = body; cur = n; next = n + 1; pending = false; };
+    const HEAD = '\u0001';
+    const isH = x => x[0] === HEAD;
+    // the outline's headings for a paragraph, in the order the app shows them
+    const outline = n => (toc || []).filter(t => t && t[2] === n && t[0] >= 1).sort((x, y) => x[0] - y[0]).map(t => key(String(t[1])));
+    const names = (x, h) => { const k = key(x); return k === h || (Math.min(k.length, h.length) >= 6 && (h.startsWith(k) || h.endsWith(k) || k.startsWith(h) || k.endsWith(h))); };
+    const keepPre = n => {
+      let b = pre; pre = []; open = false;
+      const tail = [];
+      while (b.length && isH(b[b.length - 1])) tail.unshift(b.pop()); // the headings just above the paragraph
+      const big = x => x.length > 60 || x.reduce((s, y) => s + y.length, 0) > 4000;
+      if (big(b)) { const j = b.map(isH).lastIndexOf(true); b = j >= 0 ? b.slice(j) : []; } // front matter: only what follows its last heading
+      if (big(b) || !b.some(x => !isH(x))) return;
+      // it stands after the outline's headings that come before it in the copy, and before those that follow it
+      const hs = outline(n);
+      const above = hs.map((h, i) => (b.some(x => isH(x) && names(x, h)) ? i : -1)).filter(i => i >= 0);
+      const below = hs.findIndex(h => tail.some(x => names(x, h)));
+      const at = above.length ? Math.max(...above) + 1 : below >= 0 ? below : hs.length;
+      b = b.filter(x => !isH(x) || !hs.slice(0, at).some(h => names(x, h))); // a heading the app shows just above
+      lead[n] = [at, b.map(x => (isH(x) ? '## ' + x.slice(1) : x)).join('\n')];
+    };
+    const start = (n, body) => { for (let k = next; k < n; k++) missing.push(k); keepPre(n); out[n] = body; cur = n; next = n + 1; pending = false; split(); };
+    // a copy can run the next paragraph's number into the end of this one ("… the Decalogue. 2077 The"): start it there
+    const split = () => {
+      if (cur == null || next > total) return;
+      const m = out[cur].match(new RegExp(`([.!?”"’)])\\s+${next}\\s+(?=[A-Z“"‘(])`));
+      if (m && m.index > 20) { const rest = out[cur].slice(m.index + m[0].length); out[cur] = out[cur].slice(0, m.index + 1).trim(); start(next, rest); }
+    };
+    // a line that carries on mid-sentence joins the line before it; otherwise it's a new line (a quotation, a list)
+    const runOn = (a, t) => /[A-Za-z,;’']$/.test(a) && /^[a-z]/.test(t);
+    const append = t => { out[cur] += (runOn(out[cur], t) ? ' ' : '\n') + t; split(); };
+    const addPre = t => { const k = pre.length - 1; if (k >= 0 && !isH(pre[k]) && runOn(pre[k], t)) pre[k] += ' ' + t; else pre.push(t); };
+    const heading = l => {
+      cur = null; pending = false;
+      if (/^(end ?)?notes$/i.test(l.text)) { pre = []; open = false; } else { pre.push(HEAD + l.text); open = true; }
+    };
+    const endNote = () => { cur = null; pending = false; pre = []; open = false; };
     for (let i = 0; i < lines.length && next <= total; i++) {
       const l = lines[i];
-      if (/^\[\d{1,4}\]/.test(l.raw)) { cur = null; pending = false; continue; } // a note at the foot of a web page: "[12] Cf. …"
-      if (isHead(l)) { cur = null; pending = false; continue; }
+      if (l.style === 'Break') { cur = null; pending = false; continue; } // a new web page
+      if (/^\[\d{1,4}\]/.test(l.raw)) { endNote(); continue; } // a note at the foot of a web page: "[12] Cf. …"
+      if (isHead(l)) { heading(l); continue; }
       if (/^[\d\s,;–—-]+$/.test(l.text)) { // a number alone (the paragraph's, before its text) or a margin list of references
         const solo = l.text.match(/^(\d{1,4})\.?$/);
         if (solo && +solo[1] === next) { pending = true; cur = null; }
@@ -1014,15 +1095,22 @@
         const ahead = lines.slice(i + 1, i + 40).some(x => { const y = numOf(x); return y && y.n === m.n + 1; });
         if (ahead) { start(m.n, m.body); continue; }
       }
-      if (m && m.n !== next && (looksNote(m.body) || m.body.length < 200)) { cur = null; continue; } // a footnote
-      if (cur != null && !m && l.text.length < 70 && !/[.!?:;,"”’)\]]$/.test(l.text) &&
-        lines.slice(i + 1, i + 4).some(x => { const y = numOf(x); return (y && y.n === next) || isHead(x); })) { cur = null; continue; } // a short unpunctuated line before the next paragraph: a heading
-      if (cur != null) out[cur] += '\n' + l.text;
+      if (m && m.n !== next) {
+        // a numbered list in the text ("1. The allegorical sense …", the Commandments): "2." after "1.", or a "1." followed by "2."
+        const prev = cur != null ? out[cur] : pre.filter(x => !isH(x)).join('\n');
+        const list = (cur != null || open) && m.n <= 20 && /^\d{1,2}\.\s/.test(l.text) && !looksNote(m.body) &&
+          (m.n === 1 ? (() => { const y = lines[i + 1] && numOf(lines[i + 1]); return !!y && y.n === 2; })() : new RegExp(`(^|\\n)${m.n - 1}\\.\\s`).test(prev));
+        if (list) { if (cur != null) append(l.text); else addPre(l.text); continue; }
+        if (looksNote(m.body) || m.body.length < 200) { endNote(); continue; } // a footnote
+      }
+      if (!m && (tocHead(l, next) || subhead(i))) { heading(l); continue; }
+      if (cur != null) append(l.text);
+      else if (open && /[A-Za-z]/.test(l.text) && !looksNote(l.text)) addPre(l.text);
     }
     for (let k = next; k <= total; k++) missing.push(k);
     const ranges = [];
     missing.forEach(k => { const r = ranges[ranges.length - 1]; if (r && r[1] === k - 1) r[1] = k; else ranges.push([k, k]); });
-    return { text: out, report: { found: Object.keys(out).length, total, missing: ranges } };
+    return { text: out, lead, report: { found: Object.keys(out).length, total, missing: ranges } };
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = TL;

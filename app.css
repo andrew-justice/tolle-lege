@@ -518,6 +518,10 @@ label.field > span { display: block; font: 500 13px var(--sans); color: var(--in
 .ccc-text .ccc-head.l1, .ccc-text .ccc-head.l2 { font: 600 19px/1.3 var(--serif); color: var(--ink); }
 .ccc-text .ccc-head.l3, .ccc-text .ccc-head.l4 { font: 600 16px/1.3 var(--serif); color: var(--ink); }
 .ccc-text .para { margin: 0 0 .9em; }
+.ccc-text .ccc-lead { margin: 0 0 1em; padding-left: 1.1em; font-style: italic; color: var(--ink-2); }
+.ccc-text .ccc-lead p { margin: 0 0 .35em; }
+.ccc-text .ccc-lead p.lh { margin: .8em 0 .35em; font: 600 13px/1.35 var(--sans); font-style: normal; color: var(--accent); }
+.ccc-text .ccc-lead p.lh:first-child { margin-top: 0; }
 .ccc-map { margin: 6px 0 0; }
 .ccc-map .row { display: flex; align-items: baseline; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--rule-2); }
 .ccc-map .row .n { flex: none; width: 86px; font: 600 13px var(--sans); color: var(--accent); font-variant-numeric: tabular-nums; }
