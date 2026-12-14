@@ -983,10 +983,14 @@
       while (i < runs.length && !runs[i].t.trim()) i++;
       if (i < runs.length && /^\s*\d{1,4}\.?\s*$/.test(runs[i].t)) { lead = runs[i].t.trim().replace(/\.$/, '') + ' '; i++; }
       const body = runs.slice(i).filter(r => !(r.rstyle === 'footnote' || (r.sup && /^\s*[\d*†‡]+\s*$/.test(r.t)))).map(r => r.t).join('');
-      return { text: (lead + body).replace(/\s+/g, ' ').trim(), style: p.style || '', raw: (p.text || '').trim() };
-    }).filter(l => l.text);
+      const raw = (p.text || '').replace(/\s+/g, ' ').trim();
+      const text = (lead + body).replace(/\s*\[\d{1,4}\]/g, '').replace(/\s+/g, ' ').trim(); // "[12]": note links in web copies
+      const bold = runs.some(r => r.t.trim()) && runs.every(r => !r.t.trim() || r.bold);
+      return { text, style: p.style || '', raw, bold };
+    }).filter(l => l.text || /^\[\d{1,4}\]/.test(l.raw));
     const isHead = l => /^Heading/.test(l.style) || (l.text.length < 140 && /^(PART|SECTION|CHAPTER|ARTICLE|PARAGRAPH|IN BRIEF|PROLOGUE|APOSTOLIC CONSTITUTION)\b/.test(l.text)) ||
-      (l.text.length < 90 && /[A-Z]{3}/.test(l.text) && l.text === l.text.toUpperCase() && !/^\d/.test(l.text)) || l.style === 'Notes';
+      (l.text.length < 90 && /[A-Z]{3}/.test(l.text) && l.text === l.text.toUpperCase() && !/^\d/.test(l.text)) || l.style === 'Notes' ||
+      (l.bold && l.text.length < 160 && !/^\d/.test(l.text)); // a line set entirely in bold: a heading, or the web pages' Previous/Next links
     const NUM = /^(\d{1,4})(?:\.(?!\d)|\s)\s*(\S[\s\S]*)?$/;
     const looksNote = body => /^(cf\.|ibid|see |st\.? [a-z]+,|[A-Z][a-z]{0,5}\.? ?\d+[,:]\d)/i.test(body) && body.length < 400;
     const numOf = l => { const m = l.text.match(NUM); return m ? { n: +m[1], body: m[2] || '' } : null; };
@@ -995,6 +999,7 @@
     const start = (n, body) => { for (let k = next; k < n; k++) missing.push(k); out[n] = body; cur = n; next = n + 1; pending = false; };
     for (let i = 0; i < lines.length && next <= total; i++) {
       const l = lines[i];
+      if (/^\[\d{1,4}\]/.test(l.raw)) { cur = null; pending = false; continue; } // a note at the foot of a web page: "[12] Cf. …"
       if (isHead(l)) { cur = null; pending = false; continue; }
       if (/^[\d\s,;–—-]+$/.test(l.text)) { // a number alone (the paragraph's, before its text) or a margin list of references
         const solo = l.text.match(/^(\d{1,4})\.?$/);
@@ -1010,6 +1015,8 @@
         if (ahead) { start(m.n, m.body); continue; }
       }
       if (m && m.n !== next && (looksNote(m.body) || m.body.length < 200)) { cur = null; continue; } // a footnote
+      if (cur != null && !m && l.text.length < 70 && !/[.!?:;,"”’)\]]$/.test(l.text) &&
+        lines.slice(i + 1, i + 4).some(x => { const y = numOf(x); return (y && y.n === next) || isHead(x); })) { cur = null; continue; } // a short unpunctuated line before the next paragraph: a heading
       if (cur != null) out[cur] += '\n' + l.text;
     }
     for (let k = next; k <= total; k++) missing.push(k);

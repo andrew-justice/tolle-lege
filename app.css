@@ -527,3 +527,6 @@ label.field > span { display: block; font: 500 13px var(--sans); color: var(--in
 .ccc-done p { color: var(--ink-2); margin: 10px 0 0; font-size: 14px; }
 .meter { height: 6px; border-radius: 3px; background: var(--rule-2); overflow: hidden; margin-top: 8px; }
 .meter > i { display: block; height: 100%; background: var(--accent); }
+.vat { margin-top: 16px; }
+.vat ol.steps { margin: 8px 0 0; padding-left: 20px; color: var(--ink-2); font-size: 15px; }
+.vat ol.steps li { margin: 6px 0 0; }

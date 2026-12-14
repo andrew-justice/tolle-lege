@@ -513,9 +513,18 @@
         <label class="toggle"><span>Read the Catechism alongside my plan</span><input type="checkbox" id="ccc-on" ${C.on ? 'checked' : ''} ${P ? '' : 'disabled'}></label>
         <p class="faint small" style="margin-top:2px">${cccSummary()}</p>
         ${A.S.cccText ? `<div class="block" style="padding-top:6px"><h3>Your copy of the Catechism</h3><p>${n0(A.S.cccText.n)} paragraphs imported ${A.S.cccText.at ? fmtDate(parseISO(A.S.cccText.at), { month: 'long', day: 'numeric' }) : ''}. The day’s paragraphs, and any paragraph you open, show here instead of on the website.</p></div>` : '<p class="muted" style="margin:10px 0">Have the Catechism as an EPUB or Word file? Import it to read the day’s paragraphs here, offline.</p>'}
-        <label class="btn small ${A.S.cccText ? 'ghost' : ''}" style="cursor:pointer">${A.S.cccText ? 'Re-import' : 'Import your Catechism (EPUB or Word)'}<input type="file" accept=".epub,.docx,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document" id="cccfile" hidden></label>
+        <label class="btn small ${A.S.cccText ? 'ghost' : ''}" style="cursor:pointer">${A.S.cccText ? 'Re-import' : 'Import your Catechism'}<input type="file" accept=".epub,.docx,.zip,application/epub+zip,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document" id="cccfile" hidden></label>
         ${A.S.cccText ? '<button class="btn small quiet" data-a="ccc-remove" style="margin-left:6px">Remove</button>' : ''}
-        <p class="faint small">The file is read on this phone and its text is stored only here. It is never uploaded.</p></section>
+        <p class="faint small">An EPUB or Word file, or the .zip the Shortcut below saves. It’s read on this phone and its text is stored only here, never uploaded.</p>
+        <details class="intro-card vat"><summary>No copy? Download it from the Vatican’s website</summary>
+          <p>An iPhone Shortcut can save the Catechism’s 374 pages from vatican.va onto this phone as one .zip file, which you then import here.</p>
+          <ol class="steps">
+            <li>Tap <b>Copy the page list</b> below.</li>
+            <li>In the Shortcuts app, make a new shortcut with these actions, in order: <b>Get Clipboard</b>, <b>Split Text</b> (by New Lines), <b>Repeat with Each</b>, and inside the repeat <b>Get Contents of URL</b> with the URL set to <i>Repeat Item</i>. After <b>End Repeat</b>, add <b>Make Archive</b> (Repeat Results, ZIP) and <b>Save File</b>.</li>
+            <li>Run it and keep Shortcuts open while it works, a few minutes. Allow it to connect to vatican.va, then save the file in Files.</li>
+            <li>Come back here, tap <b>Import your Catechism</b> and choose that file.</li>
+          </ol>
+          <button class="btn small" data-a="vat-copy" style="margin-top:8px">Copy the page list</button></details></section>
       <section class="sec"><header><h2>Church Fathers</h2></header>
         <p class="muted" style="margin-top:0">Their commentary loads a chapter at a time and stays on this phone; the coming week’s chapters are saved automatically whenever you open Today online.</p>
         <p class="faint small" id="fx-status">Checking what’s saved…</p>
@@ -863,12 +872,14 @@
     try {
       const entries = TL.zipEntries(new Uint8Array(await file.arrayBuffer()));
       let paras;
+      const pages = Object.keys(entries).filter(n => /\.html?$/i.test(n) && !/(^|\/)(__MACOSX|\.)/.test(n));
       if (entries['word/document.xml']) {
         const xml = await inflate(entries['word/document.xml']);
         const styles = entries['word/styles.xml'] ? await inflate(entries['word/styles.xml']) : '';
         paras = TL.docxParagraphs(xml, TL.docxStyleNames(styles));
       } else if (entries['META-INF/container.xml'] || entries.mimetype) paras = await A.epubToParagraphs(entries);
-      else throw new Error('This file isn’t an EPUB or a .docx Word document.');
+      else if (pages.length) paras = await webPagesToParagraphs(entries, pages); // the Vatican's pages, saved by the Shortcut
+      else throw new Error('This file isn’t an EPUB, a .docx Word document, or a .zip of the Catechism’s web pages.');
       const res = TL.parseCatechism(paras);
       A.pendingCCC = res;
       const f = res.report.found, miss = res.report.missing;
@@ -883,6 +894,44 @@
       console.error(e);
       A.openSheet(`<h2>Couldn’t read that file</h2><p class="muted">${esc(e.message)}</p>`);
     }
+  };
+  // web pages saved into a .zip (the Shortcut's archive): read each page in order, in the character set it declares
+  async function inflateBytes(entry) {
+    if (entry.method === 0) return entry.data;
+    if (entry.method !== 8) throw new Error('This file uses a kind of compression the importer can’t read.');
+    if (typeof DecompressionStream !== 'undefined') {
+      try { const ds = new DecompressionStream('deflate-raw'); return new Uint8Array(await new Response(new Blob([entry.data]).stream().pipeThrough(ds)).arrayBuffer()); } catch (e) { /* fall back */ }
+    }
+    if (!window.fflate) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'lib/fflate.min.js'; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc); });
+    return window.fflate.inflateSync(entry.data);
+  }
+  function decodePage(u8) {
+    const head = new TextDecoder('windows-1252').decode(u8.subarray(0, 4096));
+    const m = head.match(/charset\s*=\s*["']?([\w-]+)/i);
+    let t;
+    try { t = new TextDecoder(m ? m[1].toLowerCase() : 'utf-8').decode(u8); } catch (e) { t = new TextDecoder('utf-8').decode(u8); }
+    if (!m && (t.match(/\uFFFD/g) || []).length > 3) t = new TextDecoder('windows-1252').decode(u8); // an older page without a declared character set
+    return t;
+  }
+  async function webPagesToParagraphs(entries, names) {
+    const num = n => { const m = n.match(/__P([0-9A-Z]+)\.html?$/i); return m ? parseInt(m[1], 36) : null; };
+    const idx = n => { const m = n.match(/(?:^|\/)(\d+)\.html?$/i); return m ? +m[1] : null; };
+    if (names.every(n => num(n) != null)) names = names.slice().sort((a, b) => num(a) - num(b)); // __P1 … __PAE
+    else if (names.every(n => idx(n) != null)) names = names.slice().sort((a, b) => idx(a) - idx(b)); // 1.html, 2.html …; otherwise the archive's order
+    let paras = [];
+    for (const n of names) {
+      const doc = parseXml(decodePage(await inflateBytes(entries[n])), 'text/html');
+      const css = Array.from(doc.getElementsByTagName('style')).map(x => x.textContent).join('\n');
+      paras.push({ style: 'Heading', text: '§', runs: [{ t: '§' }] }); // a new page: nothing carries over from the one before
+      paras = paras.concat(epubParagraphs(doc, TL.cssClassFlags(css)));
+    }
+    return paras;
+  }
+  // the Vatican's Catechism: 374 pages, numbered in base 36 (__P1.HTM … __PAE.HTM)
+  A.vaticanPages = () => Array.from({ length: 374 }, (_, i) => `https://www.vatican.va/archive/ENG0015/__P${(i + 1).toString(36).toUpperCase()}.HTM`);
+  A.actions['vat-copy'] = async () => {
+    try { await navigator.clipboard.writeText(A.vaticanPages().join('\n')); A.toast('Copied the addresses of the Catechism’s 374 pages. Now run the Shortcut.', 3200); }
+    catch (e) { A.toast('Copying isn’t available here.'); }
   };
   const snipText = (t, n) => { t = String(t).replace(/\s+/g, ' '); return t.length > n ? t.slice(0, t.lastIndexOf(' ', n)) + '…' : t; };
   A.actions['ccc-save'] = async () => {
