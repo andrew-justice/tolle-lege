@@ -519,12 +519,12 @@
         <details class="intro-card vat"><summary>No copy? Download it from the Vatican’s website</summary>
           <p>An iPhone Shortcut can save the Catechism’s 374 pages from vatican.va onto this phone as one .zip file, which you then import here.</p>
           <ol class="steps">
-            <li>Tap <b>Copy the page list</b> below.</li>
-            <li>In the Shortcuts app, make a new shortcut with these actions, in order: <b>Get Clipboard</b>, <b>Split Text</b> (by New Lines), <b>Repeat with Each</b>, and inside the repeat <b>Get Contents of URL</b> with the URL set to <i>Repeat Item</i>. After <b>End Repeat</b>, add <b>Make Archive</b> (Repeat Results, ZIP) and <b>Save File</b>.</li>
+            <li>Tap <b>Copy the list’s link</b> below. The list holds the addresses of the 374 pages.</li>
+            <li>In the Shortcuts app, make a new shortcut with these actions, in order: <b>Get Contents of URL</b> with that link pasted in as its URL, <b>Split Text</b> (Contents of URL, by New Lines), <b>Repeat with Each</b>, and inside the repeat another <b>Get Contents of URL</b> with the URL set to <i>Repeat Item</i>. After <b>End Repeat</b>, add <b>Make Archive</b> (Repeat Results, ZIP) and <b>Save File</b>.</li>
             <li>Run it and keep Shortcuts open while it works, a few minutes. Allow it to connect to vatican.va, then save the file in Files.</li>
             <li>Come back here, tap <b>Import your Catechism</b> and choose that file.</li>
           </ol>
-          <button class="btn small" data-a="vat-copy" style="margin-top:8px">Copy the page list</button></details></section>
+          <button class="btn small" data-a="vat-copy" style="margin-top:8px">Copy the list’s link</button></details></section>
       <section class="sec"><header><h2>Church Fathers</h2></header>
         <p class="muted" style="margin-top:0">Their commentary loads a chapter at a time and stays on this phone; the coming week’s chapters are saved automatically whenever you open Today online.</p>
         <p class="faint small" id="fx-status">Checking what’s saved…</p>
@@ -871,18 +871,23 @@
     A.openSheet(`<h2>Reading your Catechism…</h2><div class="spin"></div><p class="muted small" style="text-align:center">${esc(file.name)} — this stays on your phone.</p>`);
     try {
       const entries = TL.zipEntries(new Uint8Array(await file.arrayBuffer()));
-      let paras;
+      let paras, web = false;
       const pages = Object.keys(entries).filter(n => /\.html?$/i.test(n) && !/(^|\/)(__MACOSX|\.)/.test(n));
       if (entries['word/document.xml']) {
         const xml = await inflate(entries['word/document.xml']);
         const styles = entries['word/styles.xml'] ? await inflate(entries['word/styles.xml']) : '';
         paras = TL.docxParagraphs(xml, TL.docxStyleNames(styles));
       } else if (entries['META-INF/container.xml'] || entries.mimetype) paras = await A.epubToParagraphs(entries);
-      else if (pages.length) paras = await webPagesToParagraphs(entries, pages); // the Vatican's pages, saved by the Shortcut
+      else if (pages.length) { paras = await webPagesToParagraphs(entries, pages); web = true; } // the Vatican's pages, saved by the Shortcut
       else throw new Error('This file isn’t an EPUB, a .docx Word document, or a .zip of the Catechism’s web pages.');
       const res = TL.parseCatechism(paras);
       A.pendingCCC = res;
       const f = res.report.found, miss = res.report.missing;
+      if (!f && web && pages.length < 300) { // the Shortcut's archive, without the pages in it
+        const err = pages.length === 1 ? ' The one page in it is an error from the website.' : '';
+        A.openSheet(`<h2>The pages didn’t download</h2><p class="muted">This file holds ${pages.length} page${pages.length > 1 ? 's' : ''} instead of the Catechism’s 374.${err} Check that the Shortcut’s first step is <b>Get Contents of URL</b> with the list’s link from Settings, and that <b>Split Text</b> splits its contents by New Lines. Then run it again.</p>`);
+        return;
+      }
       const list = miss.slice(0, 10).map(r => (r[0] === r[1] ? r[0] : `${r[0]}–${r[1]}`)).join(', ');
       A.openSheet(`<h2>Found ${n0(f)} of 2,865 paragraphs</h2>
         <p class="muted">${f >= 2800 ? 'Save it to read each day’s paragraphs here, offline, and to see a paragraph’s text whenever you tap ¶.' : f ? 'Part of the Catechism was found. You can save it; paragraphs that weren’t found open on the website instead.' : 'No numbered Catechism paragraphs were found in this file.'}</p>
@@ -929,9 +934,11 @@
   }
   // the Vatican's Catechism: 374 pages, numbered in base 36 (__P1.HTM … __PAE.HTM)
   A.vaticanPages = () => Array.from({ length: 374 }, (_, i) => `https://www.vatican.va/archive/ENG0015/__P${(i + 1).toString(36).toUpperCase()}.HTM`);
+  // the Shortcut reads the page list from this app's site: a copied list can reach Shortcuts as one long address
+  A.vaticanListURL = () => new URL('data/vatican-pages.txt', location.href).href;
   A.actions['vat-copy'] = async () => {
-    try { await navigator.clipboard.writeText(A.vaticanPages().join('\n')); A.toast('Copied the addresses of the Catechism’s 374 pages. Now run the Shortcut.', 3200); }
-    catch (e) { A.toast('Copying isn’t available here.'); }
+    try { await navigator.clipboard.writeText(A.vaticanListURL()); A.toast('Link copied. Paste it into the first Get Contents of URL step.', 3200); }
+    catch (e) { A.toast(A.vaticanListURL(), 6000); }
   };
   const snipText = (t, n) => { t = String(t).replace(/\s+/g, ' '); return t.length > n ? t.slice(0, t.lastIndexOf(' ', n)) + '…' : t; };
   A.actions['ccc-save'] = async () => {

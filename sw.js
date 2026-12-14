@@ -1,5 +1,5 @@
 /* Tolle Lege service worker: keeps the whole app and all 73 books available offline. */
-const VERSION = 'tl-2026-12-13-j';
+const VERSION = 'tl-2026-12-13-k';
 const BOOKS_CACHE = 'tl-books-2026-12'; // the Bible text; renamed only when data/text changes, so app updates don't download it again
 const FATHERS_CACHE = 'tl-fathers-2026-12'; // the Church Fathers, kept a chapter at a time as they're read; renamed only when data/fathers changes
 const CORE = ["./", "index.html", "app.css", "core.js", "app.js", "reader.js", "views.js", "manifest.webmanifest", "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/icon-512.png", "data/core.json", "data/study.json", "data/ccc.json", "lib/fflate.min.js"];
