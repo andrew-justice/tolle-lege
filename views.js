@@ -449,18 +449,29 @@
   }
 
   /* ---------------- search ---------------- */
+  // The Bible, in the text you read (the RSV-2CE for the books your copy has, when it's switched on), and the
+  // Catechism: its headings, and its text when your copy is on this phone. Results are split by tab.
+  let searchTab = 'bible';
+  A.actions['search-tab'] = el => {
+    searchTab = el.dataset.tab;
+    $$('#sr .search-tabs .chip').forEach(c => { const on = c.dataset.tab === searchTab; c.className = `chip ${on ? 'on' : 'out'}`; c.setAttribute('aria-pressed', on); });
+    $$('#sr .sr-pane').forEach(p => { p.hidden = p.dataset.pane !== searchTab; });
+  };
   function search(box, q0) {
-    box.innerHTML = `<form id="sf" style="display:flex;gap:8px"><input type="search" id="sq" placeholder="Words or a reference, like John 3:16" value="${esc(q0 || '')}" autocomplete="off"><button class="btn" type="submit">Search</button></form><div id="sr"></div>`;
+    box.innerHTML = `<form id="sf" style="display:flex;gap:8px"><input type="search" id="sq" placeholder="Words, or a reference: John 3:16, CCC 27" value="${esc(q0 || '')}" autocomplete="off"><button class="btn" type="submit">Search</button></form><div id="sr"></div>`;
+    let runs = 0;
     const run = async q => {
-      const out = $('#sr'); q = q.trim(); if (!q) { out.innerHTML = ''; return; }
-      let html = '';
+      const out = $('#sr'), me = ++runs; q = q.trim(); if (!q) { out.innerHTML = ''; return; }
+      let go = '';
       const r = A.bible.parseRef(q);
-      if (r && /\d/.test(q)) html += `<a class="result" href="${verseHref(r.a)}"><div class="r">Go to</div><div class="x">${esc(A.ref(r.a, r.b))}</div></a>`;
-      out.innerHTML = html + '<div class="spin"></div>';
+      if (r && /\d/.test(q)) go += `<a class="result" href="${verseHref(r.a)}"><div class="r">Go to</div><div class="x">${esc(A.ref(r.a, r.b))}</div></a>`;
+      const cp = q.match(/^(?:ccc|¶|catechism|para(?:graph)?)\s*(\d{1,4})$/i);
+      if (cp && +cp[1] >= 1 && +cp[1] <= TL.CCC_TOTAL) go += `<button class="result" data-a="ccc-open" data-p="${+cp[1]}"><div class="r">Go to</div><div class="x">Catechism ¶ ${+cp[1]}</div></button>`;
+      out.innerHTML = go + '<p class="faint small" style="margin:12px 0 0">Searching…</p>';
       const quoted = /^["“].+["”]$/.test(q);
       const norm = s => s.toLowerCase().replace(/[’‘]/g, "'");
       const phrase = norm(q).replace(/[“”"]/g, '').replace(/[^\p{L}\p{N}' -]/gu, ' ').replace(/\s+/g, ' ').trim();
-      if (!phrase) { out.innerHTML = html; return; }
+      if (!phrase || cp) { out.innerHTML = go; return; }
       const words = phrase.split(' ').filter(Boolean);
       const escRe = w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['’]").replace(/ /g, '\\s+');
       const startRe = w => new RegExp(`(?:^|[^\\p{L}\\p{N}])${escRe(w)}`, 'iu');
@@ -468,19 +479,72 @@
       const hiOf = list => new RegExp(`(^|[^\\p{L}\\p{N}])((?:${list.map(escRe).join('|')})[\\p{L}’']*)`, 'giu');
       const hiP = hiOf([phrase]), hiW = hiOf(words);
       const hl = (t, hiRe) => { let o = '', i = 0; for (const m of t.matchAll(hiRe)) { const st = m.index + m[1].length; o += esc(t.slice(i, st)) + '<mark>' + esc(m[2]) + '</mark>'; i = st + m[2].length; } return o + esc(t.slice(i)); };
-      const exact = [], loose = []; let nExact = 0, nLoose = 0;
+      // 1 = the phrase, 2 = all of its words, 0 = no match
+      const match = t => (reP.test(t) ? 1 : !quoted && words.length > 1 && reW.every(x => x.test(t)) ? 2 : 0);
+
+      // the Bible
+      const exact = [], loose = []; let nExact = 0, nLoose = 0, ign = 0;
+      const visit = (t, href, ref) => { const k = match(t); if (k === 1) { nExact++; if (exact.length < 250) exact.push([href, ref, t]); } else if (k === 2) { nLoose++; if (loose.length < 150) loose.push([href, ref, t]); } };
       for (const bk of A.bible.books) {
+        const ig = A.useIgn && A.useIgn(bk.id) ? await A.ignBook(bk.id) : null;
+        if (ig) {
+          ign++;
+          const name = bk.id === 'PSA' ? 'Psalm' : bk.name;
+          for (let c = 1; c <= bk.chapters; c++) {
+            const ch = ig[c]; if (!ch) continue;
+            for (const k of Object.keys(ch)) {
+              const v = +k, raw = ch[k]; if (!v || !raw || raw === '\u0003') continue;
+              const t = TL.ignPlain(raw); if (!t) continue;
+              const s = A.bible.slotOf(bk.index, c, v); // the same verse in the app's numbering, when it has one
+              visit(t, `#/read/${bk.id}/${c}/${v}`, s != null && A.bible.firstVerseNum(s) === v && A.bible.lastVerseNum(s) === v ? A.ref(s) : `${name} ${c}:${v}`);
+            }
+          }
+          continue;
+        }
         const d = await A.bookText(bk.id);
-        d.ch.forEach((ch, ci) => ch.v.forEach((v, si) => {
-          const t = TL.plain(v);
-          const slot = A.bible.chStart[bk.index][ci] + si;
-          if (reP.test(t)) { nExact++; if (exact.length < 250) exact.push([slot, t]); }
-          else if (!quoted && words.length > 1 && reW.every(r => r.test(t))) { nLoose++; if (loose.length < 150) loose.push([slot, t]); }
-        }));
+        d.ch.forEach((ch, ci) => ch.v.forEach((v, si) => { const s = A.bible.chStart[bk.index][ci] + si; visit(TL.plain(v), verseHref(s), A.ref(s)); }));
       }
-      const row = re => ([s, t]) => `<a class="result" href="${verseHref(s)}"><div class="r">${esc(A.ref(s))}</div><div class="x">${hl(t, re)}</div></a>`;
-      out.innerHTML = html + `<p class="faint small" style="margin:12px 0 0">${nExact.toLocaleString('en-US')} verse${nExact === 1 ? '' : 's'} with “${esc(phrase)}”${nExact > 250 ? ' — showing the first 250' : ''}</p>` + exact.map(row(hiP)).join('') +
+      const text = ign ? `the RSV-2CE${ign < A.bible.books.length ? ' (the World English Bible for books your copy lacks)' : ''}` : 'the World English Bible';
+      const row = re => ([href, ref, t]) => `<a class="result" href="${href}"><div class="r">${esc(ref)}</div><div class="x">${hl(t, re)}</div></a>`;
+      const bible = `<p class="faint small" style="margin:12px 0 0">${nExact.toLocaleString('en-US')} verse${nExact === 1 ? '' : 's'} with “${esc(phrase)}” in ${text}${nExact > 250 ? ' — showing the first 250' : ''}</p>` + exact.map(row(hiP)).join('') +
         (nLoose ? `<p class="h3" style="margin:22px 0 0">Verses with all of these words (${nLoose.toLocaleString('en-US')}${nLoose > 150 ? ', showing 150' : ''})</p>` + loose.map(row(hiW)).join('') : '');
+
+      // the Catechism: its headings, and the text of your copy (with what stands before a paragraph: an epigraph, the Creeds)
+      const T = A.S.cccText && A.cccParas ? await A.cccParas().catch(() => null) : null;
+      if (me !== runs) return; // a newer search has started
+      const heads = [];
+      A.ccc.toc.forEach((t, i) => { if (t[0] >= 1 && match(t[1])) heads.push(i); });
+      const pe = [], pl = []; let nPe = 0, nPl = 0;
+      if (T) for (let p = 1; p <= TL.CCC_TOTAL; p++) {
+        const L = A.cccLead ? A.cccLead(p) : null;
+        const t = `${L ? L[1].replace(/^## /gm, '') + '\n' : ''}${T[p] || ''}`;
+        const k = t && match(t);
+        if (k === 1) { nPe++; if (pe.length < 200) pe.push([p, t]); } else if (k === 2) { nPl++; if (pl.length < 100) pl.push([p, t]); }
+      }
+      // a stretch of the paragraph around the first match
+      const around = (t, re) => {
+        const f = t.replace(/\s*\n\s*/g, ' ');
+        re.lastIndex = 0; const m = re.exec(f); re.lastIndex = 0;
+        const at = m ? m.index + m[1].length : 0;
+        let a = Math.max(0, at - 70), b = Math.min(f.length, at + 190);
+        if (a > 0) { const sp = f.indexOf(' ', a); a = sp > 0 && sp < at ? sp + 1 : a; }
+        if (b < f.length) { const sp = f.lastIndexOf(' ', b); b = sp > at ? sp : b; }
+        return `${a > 0 ? '…' : ''}${hl(f.slice(a, b), re)}${b < f.length ? '…' : ''}`;
+      };
+      const prow = re => ([p, t]) => `<button class="result" data-a="ccc-open" data-p="${p}"><div class="r">Catechism ¶ ${p}</div><div class="x">${around(t, re)}</div></button>`;
+      const nCcc = heads.length + nPe + nPl;
+      const ccc = (heads.length ? `<p class="h3" style="margin:14px 0 0">Headings (${heads.length})</p>${heads.slice(0, 60).map(i => { const t = A.ccc.toc[i]; return `<button class="result" data-a="ccc-node" data-i="${i}"><div class="r">¶ ${t[2]}${t[3] > t[2] ? `–${t[3]}` : ''}</div><div class="x">${hl(t[1], match(t[1]) === 1 ? hiP : hiW)}</div></button>`; }).join('')}` : '') +
+        (T ? `<p class="${heads.length ? 'h3' : 'faint small'}" style="margin:${heads.length ? 22 : 12}px 0 0">${heads.length ? `Paragraphs with “${esc(phrase)}” (${nPe.toLocaleString('en-US')}${nPe > 200 ? ', showing 200' : ''})` : `${nPe.toLocaleString('en-US')} paragraph${nPe === 1 ? '' : 's'} with “${esc(phrase)}”${nPe > 200 ? ' — showing the first 200' : ''}`}</p>` + pe.map(prow(hiP)).join('') +
+          (nPl ? `<p class="h3" style="margin:22px 0 0">Paragraphs with all of these words (${nPl.toLocaleString('en-US')}${nPl > 100 ? ', showing 100' : ''})</p>` + pl.map(prow(hiW)).join('') : '')
+          : `<p class="faint small" style="margin:${heads.length ? 18 : 12}px 0 0">${heads.length ? '' : `No headings with “${esc(phrase)}”. `}To search the Catechism’s text as well, <a href="#/settings">import your copy in Settings</a>.</p>`);
+
+      // the tab with results, keeping the one you chose last when it has some
+      const nBible = nExact + nLoose;
+      const tab = (searchTab === 'ccc' ? nCcc : nBible) || !(searchTab === 'ccc' ? nBible : nCcc) ? searchTab : searchTab === 'ccc' ? 'bible' : 'ccc';
+      searchTab = tab;
+      const chip = (k, label, n) => `<button class="chip ${tab === k ? 'on' : 'out'}" data-a="search-tab" data-tab="${k}" aria-pressed="${tab === k}">${label} <b>${n.toLocaleString('en-US')}</b></button>`;
+      out.innerHTML = go + `<div class="chips search-tabs">${chip('bible', 'Bible', nBible)}${chip('ccc', 'Catechism', nCcc)}</div>` +
+        `<div class="sr-pane" data-pane="bible"${tab === 'bible' ? '' : ' hidden'}>${bible}</div><div class="sr-pane" data-pane="ccc"${tab === 'ccc' ? '' : ' hidden'}>${ccc}</div>`;
     };
     $('#sf').addEventListener('submit', e => { e.preventDefault(); const q = $('#sq').value; history.replaceState(null, '', `#/explore/search/${encodeURIComponent(q)}`); run(q); });
     if (q0) run(q0);

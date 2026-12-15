@@ -420,6 +420,9 @@ label.field > span { display: block; font: 500 13px var(--sans); color: var(--in
 .result .r { font: 600 13px var(--sans); color: var(--accent); }
 .result .x { font: 16px/1.5 var(--serif); margin-top: 3px; }
 .result mark { background: var(--hl1); color: inherit; border-radius: 2px; }
+button.result { width: 100%; text-align: left; }
+.search-tabs { margin-top: 14px; }
+.search-tabs .chip b { font-weight: 600; margin-left: 3px; font-variant-numeric: tabular-nums; }
 
 /* ---------- onboarding ---------- */
 .onb { max-width: 34rem; margin: 0 auto; padding: calc(var(--safe-t) + 36px) 22px 40px; min-height: 100vh; display: flex; flex-direction: column; }
