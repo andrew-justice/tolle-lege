@@ -990,7 +990,7 @@
         const heads = A.ccc.toc.filter(t => t[2] === p && t[0] >= 1).sort((x, y) => x[0] - y[0]), L = A.cccLead(p);
         heads.forEach((t, i) => { if (L && i === L[0]) body += A.cccLeadHTML(L[1]); body += `<p class="ccc-head l${t[0]}">${esc(t[1])}</p>`; });
         if (L && L[0] >= heads.length) body += A.cccLeadHTML(L[1]);
-        body += `<div class="para">${T[p] ? A.cccParaHTML(p, T[p]) : `<p><span class="ccc-n">${p}</span> <button class="linkish" data-a="open-link" data-ccc="1" data-href="${esc(A.cccLink(p))}">Not in your copy — read it online</button></p>`}</div>`;
+        body += `<div class="para" id="cp${p}">${T[p] ? A.cccParaHTML(p, T[p]) : `<p><span class="ccc-n">${p}</span> <button class="linkish" data-a="open-link" data-ccc="1" data-href="${esc(A.cccLink(p))}">Not in your copy — read it online</button></p>`}${A.cccRefsHTML(p)}</div>`;
       }
       body = `<div class="ccc-text">${body}</div>`;
     } else {
@@ -1001,6 +1001,9 @@
       body = `${rows.length ? `<div class="ccc-map">${rows.map(t => `<div class="row l${t[0]}"><span class="n">¶ ${t[2]}${t[3] > t[2] ? `–${Math.min(t[3], b)}` : ''}</span><span class="h">${esc(A.cleanTitle(t[1]) || t[1])}</span></div>`).join('')}</div>` : ''}
         <div style="display:grid;gap:8px;margin-top:16px">${pages.map(g => `<button class="btn block ${pages.length > 1 ? 'ghost' : ''}" data-a="open-link" data-ccc="1" data-href="${esc(`${A.ccc.base}${g.pg}#${g.a}`)}">Read ¶ ${g.a}${g.b > g.a ? `–${g.b}` : ''} online ${A.I.ext.replace('<svg', '<svg width="18" height="18"')}</button>`).join('')}</div>
         <p class="faint small" style="margin-top:10px">Opens the text on scborromeo.org (internet needed). If you have the Catechism as an ebook, <a href="#/settings">import it in Settings</a> to read it here, offline.</p>`;
+      // the Scripture these paragraphs cite, paragraph by paragraph
+      const cited = []; for (let p = a; p <= b; p++) { const r = A.cccRefsHTML(p); if (r) cited.push(`<div class="row"><span class="n">¶ ${p}</span><span class="h">${r}</span></div>`); }
+      if (cited.length) body += `<p class="h3" style="margin-top:26px">Scripture cited</p><div class="ccc-map cited">${cited.join('')}</div>`;
     }
     view.innerHTML = `<div class="progressbar" id="pbar"></div><div class="reader fadein">
       <p class="eyebrow">Day ${d + 1} · Catechism of the Catholic Church</p>

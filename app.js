@@ -551,7 +551,6 @@
       box.innerHTML = `<div class="ccc-own serif">${A.cccParaHTML(p, T[p])}</div>`;
     }).catch(() => {});
   };
-  // one imported Catechism paragraph: its number, then its text (line breaks are block quotations and lists)
   // the thin bar along the top of a reading (an element #pbar) that fills as you scroll through it
   A.scrollBar = () => {
     const bar = $('#pbar');
@@ -564,7 +563,41 @@
     window.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
   };
+  // one imported Catechism paragraph: its number, then its text (line breaks are block quotations and lists)
   A.cccParaHTML = (p, t) => String(t).split('\n').map((x, i) => `<p class="${i ? 'cont' : ''}">${i ? '' : `<span class="ccc-n">${p}</span> `}${esc(x)}</p>`).join('');
+  // the Scripture a paragraph cites, in Bible order; each opens the passage in a sheet over the reading
+  const citesOf = p => (A.ccc.byPara[p] || []).slice().sort((x, y) => x[1] - y[1]);
+  const citeBtn = (p, c, i, cls = '') => `<button class="${cls}" data-a="ccc-cite" data-p="${p}" data-i="${i}">${c[3] ? '<span class="cf">cf.</span> ' : ''}${esc(A.ref(c[1], c[2], true))}</button>`;
+  A.cccRefsHTML = p => { const cs = citesOf(p); return cs.length ? `<p class="ccc-refs">${A.I.read.replace('<svg', '<svg width="15" height="15"')}${cs.map((c, i) => citeBtn(p, c, i)).join('')}</p>` : ''; };
+  A.openCite = async function (p, i, whole) {
+    const cs = citesOf(p), c = cs[i];
+    if (!c) return;
+    const [a, b] = [c[1], c[2]], bi = A.bible.slotBook[a], bk = A.bible.books[bi], ch = A.bible.slotChap[a];
+    const [ca, cb] = A.bible.chapterSlots(bi, ch), all = a <= ca && b >= cb; // all: it cites the whole chapter
+    // the cited verses (the first dozen of a long passage), or the whole chapter with the cited verses marked
+    let from = a, to = b;
+    if (whole) [from, to] = [ca, cb]; else if (b - a > 11) to = a + 11;
+    let vs;
+    try { vs = await A.runsVerses([[from, to]], { reader: true }); } catch (e) { A.toast('Couldn’t open that passage. Try again with an internet connection.'); return; }
+    let lastCh = ch;
+    const text = vs.map(v => {
+      const n = A.bible.firstVerseNum(v.slot), m = A.bible.lastVerseNum(v.slot), vc = A.bible.slotChap[v.slot];
+      const num = `${vc !== lastCh ? `${vc}:` : ''}${n}${m > n ? `–${m}` : ''}`; lastCh = vc;
+      return `<span class="cv${whole && !all && v.slot >= a && v.slot <= b ? ' hit' : ''}"><sup>${num}</sup>${esc(v.text)}</span>`;
+    }).join(' ');
+    const chName = `${bk.id === 'PSA' ? 'Psalm' : bk.name}${bk.chapters > 1 ? ` ${ch}` : ''}`;
+    const sh = A.openSheet(`<p class="para-num">Catechism ¶ ${p}</p>
+      <h2>${c[3] ? 'Cf. ' : ''}${esc(A.ref(a, b))}</h2>
+      <p class="verse-quote cite-text">${text}</p>
+      ${to < b ? `<p class="faint small" style="margin-top:-6px">The passage continues through ${esc(A.ref(b))}.</p>` : ''}
+      <p class="meta faint small">${A.useIgn && A.useIgn(bk.id) ? 'Ignatius Bible (RSV-2CE), from your copy' : 'World English Bible, Catholic Edition'}</p>
+      ${whole ? (all ? '' : `<button class="btn ghost small" data-a="ccc-cite" data-p="${p}" data-i="${i}">Show only the cited verses</button>`)
+        : !all || to < cb ? `<button class="btn ghost small" data-a="ccc-cite" data-p="${p}" data-i="${i}" data-whole="1">Show all of ${esc(chName)}</button>` : ''}
+      ${cs.length > 1 ? `<p class="small muted" style="margin:18px 0 0">Scripture cited in this paragraph</p><div class="chips">${cs.map((x, j) => citeBtn(p, x, j, `chip ${j === i ? 'on' : 'out'}`)).join('')}</div>` : ''}`);
+    const hit = whole && sh.querySelector('.cv.hit');
+    if (hit) sh.scrollTop = Math.max(0, hit.offsetTop - sh.clientHeight / 3);
+  };
+  A.actions['ccc-cite'] = el => A.openCite(+el.dataset.p, +el.dataset.i, el.dataset.whole === '1');
   // the unnumbered text before a paragraph: an epigraph, the Creeds, the Ten Commandments ("## " marks a heading inside it)
   A.cccLeadHTML = t => `<div class="ccc-lead">${String(t).split('\n').map(x => (/^## /.test(x) ? `<p class="lh">${esc(x.slice(3))}</p>` : `<p>${esc(x)}</p>`)).join('')}</div>`;
 
