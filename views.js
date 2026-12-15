@@ -1002,7 +1002,7 @@
         <div style="display:grid;gap:8px;margin-top:16px">${pages.map(g => `<button class="btn block ${pages.length > 1 ? 'ghost' : ''}" data-a="open-link" data-ccc="1" data-href="${esc(`${A.ccc.base}${g.pg}#${g.a}`)}">Read ¶ ${g.a}${g.b > g.a ? `–${g.b}` : ''} online ${A.I.ext.replace('<svg', '<svg width="18" height="18"')}</button>`).join('')}</div>
         <p class="faint small" style="margin-top:10px">Opens the text on scborromeo.org (internet needed). If you have the Catechism as an ebook, <a href="#/settings">import it in Settings</a> to read it here, offline.</p>`;
     }
-    view.innerHTML = `<div class="reader fadein">
+    view.innerHTML = `<div class="progressbar" id="pbar"></div><div class="reader fadein">
       <p class="eyebrow">Day ${d + 1} · Catechism of the Catholic Church</p>
       <h2 class="h-day">¶ ${a}${n > 1 ? `–${b}` : ''}</h2>
       <p class="muted small" style="margin:6px 0 0">${crumbs.map(esc).join(' · ')}</p>
@@ -1010,6 +1010,7 @@
       ${body}
       <div class="ccc-done">${left ? `<button class="btn" data-a="ccc-read" data-to="${b}">Mark ¶ ${a}${n > 1 ? `–${b}` : ''} read</button><p>Adds ${n} paragraph${n > 1 ? 's' : ''} to your Catechism progress.</p>`
         : `<p>${A.I.check.replace('<svg', '<svg width="16" height="16" style="vertical-align:-3px"')} Read. You’re through ¶ ${C.pos}.</p>`}</div></div>`;
+    A.scrollBar();
   };
   A.actions['ccc-read'] = async el => {
     const to = +el.dataset.to; el.disabled = true;

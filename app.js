@@ -552,6 +552,18 @@
     }).catch(() => {});
   };
   // one imported Catechism paragraph: its number, then its text (line breaks are block quotations and lists)
+  // the thin bar along the top of a reading (an element #pbar) that fills as you scroll through it
+  A.scrollBar = () => {
+    const bar = $('#pbar');
+    if (!bar) return;
+    const onScroll = () => {
+      if (!document.body.contains(bar)) { window.removeEventListener('scroll', onScroll); return; }
+      const max = document.documentElement.scrollHeight - innerHeight;
+      bar.style.width = `${max > 0 ? clamp(scrollY / max, 0, 1) * 100 : 100}%`;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+  };
   A.cccParaHTML = (p, t) => String(t).split('\n').map((x, i) => `<p class="${i ? 'cont' : ''}">${i ? '' : `<span class="ccc-n">${p}</span> `}${esc(x)}</p>`).join('');
   // the unnumbered text before a paragraph: an epigraph, the Creeds, the Ten Commandments ("## " marks a heading inside it)
   A.cccLeadHTML = t => `<div class="ccc-lead">${String(t).split('\n').map(x => (/^## /.test(x) ? `<p class="lh">${esc(x.slice(3))}</p>` : `<p>${esc(x)}</p>`)).join('')}</div>`;

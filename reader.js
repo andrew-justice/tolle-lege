@@ -278,9 +278,7 @@
       : `<button class="btn" data-a="complete" data-d="${d}">Complete day ${d + 1}</button><p>Marks today’s reading as read and opens three questions.</p>`}</div>`;
     view.innerHTML = `<div class="progressbar" id="pbar"></div><div class="reader fadein">${h}</div>`;
     if (segIdx != null && segIdx > 0) { const el = $(`#seg${segIdx}`); if (el) el.scrollIntoView(); }
-    const bar = $('#pbar');
-    const onScroll = () => { if (!document.body.contains(bar)) { window.removeEventListener('scroll', onScroll); return; } const max = document.documentElement.scrollHeight - innerHeight; bar.style.width = `${max > 0 ? clamp(scrollY / max, 0, 1) * 100 : 100}%`; };
-    window.addEventListener('scroll', onScroll, { passive: true });
+    A.scrollBar();
   }
   A.actions['go-today'] = el => A.go(`#/today/${el.dataset.d}`);
   A.actions.complete = async el => { const d = +el.dataset.d; el.disabled = true; await A.completeDay(d); A.route(); };
