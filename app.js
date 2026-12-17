@@ -205,12 +205,22 @@
     A.cccResched();
     A.save();
   };
-  // Spread all unfinished readings over the remaining (not yet done) days from today to the end date
-  A.respread = function () {
+  // the fewest days a plan can be cut to: through today, and through the last day already done
+  A.planMinDays = () => { const P = A.S.plan, T = Math.max(0, A.planIndex()); return Math.max(T + 1, ...Object.keys(A.S.done).map(d => +d + 1)); };
+  // Spread all unfinished readings over the remaining (not yet done) days from today to the end date. With `days`,
+  // the plan first becomes that many days long, counted from its start: the end date moves, and the days already
+  // done stay as they are, so progress, streak, XP and seals are untouched.
+  A.respread = function (days) {
     const P = A.S.plan; const T = Math.max(0, A.planIndex());
     const nTracks = P.trackNames.length;
     const remaining = Array.from({ length: nTracks }, () => []);
     P.readings.forEach((r, d) => { if (A.S.done[d]) return; r.forEach(seg => pairs(seg.slice(1)).forEach(([a, b]) => { for (let s = a; s <= b; s++) remaining[seg[0]].push(s); })); });
+    if (days != null) {
+      days = Math.max(Math.round(days), A.planMinDays());
+      while (P.readings.length < days) P.readings.push([]);
+      P.readings.length = days; // only days not yet done are cut, and their reading is in `remaining`
+      P.days = days;
+    }
     const targets = [];
     for (let d = T; d < P.readings.length; d++) if (!A.S.done[d]) targets.push(d);
     if (!targets.length) return false;
@@ -224,6 +234,15 @@
     A.cccResched();
     A.save();
     return true;
+  };
+  // what's left to read and the days to read it in, from today, if the plan were `days` long (now: as it is)
+  A.planPace = function (days) {
+    const P = A.S.plan, T = Math.max(0, A.planIndex());
+    const len = days == null ? P.readings.length : Math.max(Math.round(days), A.planMinDays());
+    let words = 0, left = 0;
+    P.readings.forEach((r, d) => { if (!A.S.done[d] && r.length) words += A.dayWords(d); });
+    for (let d = T; d < len; d++) if (!A.S.done[d]) left++;
+    return { days: len, words, left, perDay: left ? words / left : 0, end: A.dayDate(len - 1) };
   };
   // Move missed days forward to today and push the end date back
   A.pushBack = function () {
@@ -247,7 +266,8 @@
   A.cccResched = function () {
     const C = A.S.ccc, P = A.S.plan;
     if (!C || !C.on || !P || !A.ccc) return;
-    const T = clamp(A.planIndex(), 0, P.readings.length - 1);
+    let T = clamp(A.planIndex(), 0, P.readings.length - 1);
+    if (C.days[todayISO()] && T + 1 < P.readings.length) T++; // today's portion is read: the new schedule starts tomorrow
     const n = P.readings.length - T, p0 = C.pos + 1;
     C.plan = { d0: T, p0, n, ends: TL.cccSchedule(A.ccc.toc, p0, n), at: todayISO() };
   };
@@ -307,7 +327,13 @@
   };
   const setDone = key => BOOKSETS[key].every(id => A.bookRead(A.bible.byId[id].index));
   const testDone = t => A.bible.books.filter(b => b.t === t).every(b => A.bookRead(b.index));
-  const planFrac = () => { const st = A.planStatus(); return st ? st.done / Math.max(1, st.total) : 0; };
+  // how much of the plan is read, by words, so that changing its length doesn't move it
+  const planFrac = () => {
+    const P = A.S.plan; if (!P) return 0;
+    let done = 0, all = 0;
+    P.readings.forEach((r, d) => { if (!r.length) return; const w = A.dayWords(d); all += w; if (A.S.done[d]) done += w; });
+    return all ? done / all : 0;
+  };
   A.BADGES = [
     { id: 'first', mark: 'I', name: 'First Fruits', d: 'Complete your first day of reading.', test: () => Object.keys(A.S.done).length >= 1 },
     { id: 'week', mark: '7', name: 'Seven Days', d: 'Read seven days in a row.', test: () => A.streak().best >= 7 },

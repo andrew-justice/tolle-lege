@@ -560,9 +560,9 @@
     const end = P ? A.dayDate(P.readings.length - 1) : null;
     view.innerHTML = `<div class="wrap fadein">
       <section class="sec" style="margin-top:6px"><header><h2>Reading plan</h2></header>
-        ${P ? `<div class="block" style="padding-top:0"><h3>${esc(TL.ORDERS[P.order].name)}, ${P.readings.length} days</h3><p>${fmtDate(parseISO(P.start), { month: 'long', day: 'numeric', year: 'numeric' })} to ${fmtDate(end, { month: 'long', day: 'numeric', year: 'numeric' })} · about ${fmtMin(minutes(A.bible.total / P.days))} a day</p></div>` : ''}
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn small" data-a="plan-change">${P ? 'Change plan' : 'Choose a plan'}</button>${P ? '<button class="btn small ghost" data-a="plan-restart">Restart from today</button>' : ''}</div>
-        <p class="faint small">Changing or restarting a plan keeps every chapter you’ve already read.</p></section>
+        ${P ? (() => { const pc = A.planPace(); return `<div class="block" style="padding-top:0"><h3>${esc(TL.ORDERS[P.order].name)}, ${P.readings.length} days</h3><p>${fmtDate(parseISO(P.start), { month: 'long', day: 'numeric', year: 'numeric' })} to ${fmtDate(end, { month: 'long', day: 'numeric', year: 'numeric' })} · about ${fmtMin(minutes(pc.left ? pc.perDay : A.bible.total / P.days))} a day</p></div>`; })() : ''}
+        <div style="display:flex;gap:8px;flex-wrap:wrap">${P ? '<button class="btn small" data-a="plan-length">Change the length</button>' : ''}<button class="btn small${P ? ' ghost' : ''}" data-a="plan-change">${P ? 'Start a new plan' : 'Choose a plan'}</button>${P ? '<button class="btn small ghost" data-a="plan-restart">Restart from today</button>' : ''}</div>
+        <p class="faint small">${P ? 'Changing the length keeps your place: what you’ve read stays done, and the rest is spread from today to the new end date. A new plan or a restart begins again at day 1, with the chapters you’ve read still marked.' : 'Plans keep every chapter you’ve already read marked.'}</p></section>
       <section class="sec"><header><h2>Theme</h2></header><div id="theme-pick"></div></section>
       <section class="sec"><header><h2>Reading</h2></header>
         <button class="list" data-a="textsize" style="display:block;width:100%;border-top:0"><span style="display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--rule)"><span class="grow" style="flex:1;text-align:left"><span class="t">Text size and verse display</span><span class="s" style="display:block">${s.fs}px · verse numbers ${s.vnums ? 'on' : 'off'} · words of Jesus in red ${s.red ? 'on' : 'off'}</span></span>${chev()}</span></button>
@@ -675,6 +675,41 @@
       A.replaceState(j.state); A.applyTheme(); A.toast('Backup restored.'); A.go('#/today');
     } catch (e) { A.toast(`Couldn’t restore: ${e.message}`); }
   }
+  // the plan's length, changed in place: days done stay done, and the rest is spread from today to the new end date
+  const LENGTHS = [[365, '1 year'], [274, '9 months'], [182, '6 months'], [91, '3 months'], [30, '1 month']];
+  let lenPick = null;
+  const FROM_DATE = {};
+  A.actions['plan-length'] = el => {
+    const P = A.S.plan; if (!P) return;
+    const cur = P.readings.length, min = A.planMinDays(), T = Math.max(0, A.planIndex());
+    if (el === FROM_DATE) { /* the end-date field set lenPick */ } else if (el && el.dataset && el.dataset.d) lenPick = +el.dataset.d; else lenPick = cur;
+    const pick = Math.max(lenPick || cur, min), pc = A.planPace(), long = { month: 'long', day: 'numeric', year: 'numeric' };
+    const named = LENGTHS.find(([d]) => d === pick);
+    const opt = ([days, name]) => {
+      if (days < min) return '';
+      const q = A.planPace(days);
+      return `<button class="choice${days === pick ? ' on' : ''}" data-a="plan-length" data-d="${days}"><span class="r">${fmtMin(minutes(q.perDay))} a day</span><div class="t">${name}${days === cur ? ' (now)' : ''}</div><div class="s">Ends ${fmtDate(q.end, long)}</div></button>`;
+    };
+    const custom = !named && pick !== cur ? A.planPace(pick) : null;
+    const sh = A.openSheet(`<p class="para-num">Reading plan</p><h2>Change the length</h2>
+      <p class="muted" style="margin:0">Day ${Math.min(T + 1, cur)} of ${cur}, ending ${fmtDate(pc.end, long)}, about ${fmtMin(minutes(pc.perDay))} a day. What you’ve read stays done, and your streak, XP and seals stay. The rest of the plan is spread evenly from today to the new end date${A.S.ccc.on ? ', and the Catechism with it' : ''}.</p>
+      ${LENGTHS.map(opt).join('')}
+      <label class="field" style="margin-top:16px"><span>Or pick an end date</span><input type="date" id="planend" min="${iso(A.dayDate(min - 1))}" max="${iso(A.dayDate(1095))}" value="${iso(A.dayDate(pick - 1))}"></label>
+      ${custom ? `<p class="muted small" style="margin:6px 0 0">${pick} days in all, about ${fmtMin(minutes(custom.perDay))} a day.</p>` : ''}
+      <button class="btn block" style="margin-top:16px" data-a="plan-length-go"${pick === cur ? ' disabled' : ''}>${pick === cur ? 'Choose a new length' : named ? `Change to ${named[1]}` : `End on ${fmtDate(A.dayDate(pick - 1), long)}`}</button>`);
+    lenPick = pick;
+    const inp = sh.querySelector('#planend');
+    inp.addEventListener('change', () => { if (!inp.value) return; lenPick = TL.dayDiff(parseISO(P.start), parseISO(inp.value)) + 1; A.actions['plan-length'](FROM_DATE); });
+  };
+  A.actions['plan-length-go'] = () => {
+    const P = A.S.plan; if (!P || !lenPick || lenPick === P.readings.length) return;
+    A.respread(lenPick); lenPick = null;
+    A.checkBadges();
+    const pc = A.planPace();
+    A.closeSheet();
+    A.toast(`Your plan now ends ${fmtDate(pc.end, { month: 'long', day: 'numeric', year: 'numeric' })}, about ${fmtMin(minutes(pc.perDay))} a day.`);
+    A.route();
+  };
   A.actions['plan-restart'] = () => { const P = A.S.plan; A.createPlan(P.order, P.days, todayISO()); A.toast('Plan restarted from today.'); A.go('#/today'); };
   A.actions['plan-change'] = () => { A.onb = { step: 1, fromSettings: true }; A.go('#/start'); };
 
